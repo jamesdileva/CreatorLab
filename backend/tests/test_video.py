@@ -14,7 +14,9 @@ from app.services import video_service
 from app.services.video_service import (
     MAX_DURATION,
     MIN_DURATION,
+    SCENE_LEAD,
     VideoError,
+    _sentence_cues,
     make_scene_card,
     probe_duration,
     render_episode_video,
@@ -80,6 +82,72 @@ def test_srt_format(tmp_path):
 def test_probe_duration(tmp_path):
     wav = _sine_wav(tmp_path / "tone.wav", seconds=2.0)
     assert probe_duration(wav) == pytest.approx(2.0, abs=0.1)
+
+
+def test_sentence_cues_split_and_timing():
+    text = "First sentence. Second one is a bit longer! Third asks: will it work?"
+    cues = _sentence_cues(text, 0.4, 5.4)
+    assert len(cues) == 3
+    # every cue inside the narration window, in order, ending exactly at it
+    assert cues[0][0] == pytest.approx(0.4)
+    for (s, e, t) in cues:
+        assert 0.4 <= s < e <= 5.4
+        assert t
+    assert cues[-1][1] == pytest.approx(5.4)
+    assert [c[2] for c in cues] == [
+        "First sentence.", "Second one is a bit longer!", "Third asks: will it work?",
+    ]
+
+
+def test_sentence_cues_split_runon_sentences():
+    text = "word " * 60 + "end. Short one after."
+    cues = _sentence_cues(text, 0.0, 10.0)
+    texts = [c[2] for c in cues]
+    assert len(cues) >= 3  # the run-on is split into word chunks
+    assert all(len(t) <= 95 for t in texts)
+    assert texts[-1] == "Short one after."
+    assert cues[-1][1] == pytest.approx(10.0)
+
+
+def test_scene_clip_delays_audio(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(video_service, "_run_ffmpeg", lambda args, label: calls.append(args))
+    card = tmp_path / "card.png"
+    make_scene_card("title", "text", card, 0, 1)
+    wav = _sine_wav(tmp_path / "tone.wav", seconds=1.0)
+    video_service._scene_clip(card, wav, 2.0, tmp_path / "clip.mp4")
+    args = calls[0]
+    af = args[args.index("-af") + 1]
+    assert f"adelay={int(SCENE_LEAD * 1000)}" in af
+    assert "apad" in af
+
+
+def test_render_short_sentence_cues(tmp_path, monkeypatch):
+    """Captions are sentence-level cues inside each scene's real audio window."""
+    monkeypatch.setattr(
+        video_service,
+        "synthesize_speech",
+        lambda text, wav_path, **kw: _sine_wav(wav_path, seconds=5.0),
+    )
+    out = tmp_path / "short"
+    script = (
+        "Hank finds Old Red dead at dawn. He tries the key twice. "
+        "The engine coughs once and catches. Hank smiles anyway."
+    )
+    manifest = render_short([{"title": "dawn", "text": script}], out)
+    srt = (out / "captions.srt").read_text()
+    cues = []
+    for block in srt.strip().split("\n\n"):
+        lines = block.strip().split("\n")
+        stamp, text = lines[1], "\n".join(lines[2:])
+        start_s, end_s = stamp.split(" --> ")
+        cues.append((start_s, end_s, text))
+    assert len(cues) == 4  # one cue per sentence, not one giant cue
+    assert all(len(c[2]) < 100 for c in cues)
+    assert "Hank finds Old Red dead at dawn." in cues[0][2]
+    # last cue ends within the audio window (lead + 5s audio), not padded tail
+    assert cues[-1][1] <= "00:00:05,500"
+    assert manifest["total_duration"] >= MIN_DURATION
 
 
 def test_render_short_end_to_end(tmp_path, monkeypatch):

@@ -34,6 +34,11 @@ class Episode(Base):
     status: Mapped[EpisodeStatus] = mapped_column(
         Enum(EpisodeStatus), default=EpisodeStatus.IDEA, nullable=False
     )
+    # generation provenance (reproducibility, guide §9) — set when the draft
+    # comes from generate-episode; manual episodes keep them empty
+    provider: Mapped[str] = mapped_column(String(64), default="")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_version: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), nullable=False
     )

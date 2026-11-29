@@ -29,7 +29,8 @@ from .creator_service import retrieve_memories
 
 JSON_SCHEMA = (
     '{"premise": str, "synopsis": str, '
-    '"scenes": [{"title": str, "direction": str}], "script": str}'
+    '"scenes": [{"title": str, "direction": str}], "script": str, '
+    '"resolves_thread": str | null}'
 )
 
 
@@ -66,9 +67,11 @@ def generate_episode(
     prompt_version: str | None = None,
     provider_name: str | None = None,
     variant: int = 0,
+    model: str | None = None,
+    draft_only: bool = False,
 ) -> GenerationResult:
-    """Generate + evaluate a draft. Persists unless BLOCKED."""
-    version = prompt_version or "episode_prompt_v2"
+    """Generate + evaluate a draft. Persists unless BLOCKED or draft_only."""
+    version = prompt_version or "episode_prompt_v3"
 
     canon_rows = (
         db.query(Canon).filter(Canon.series_id == series.id).order_by(Canon.id).all()
@@ -119,7 +122,7 @@ def generate_episode(
     if traits_block:
         system_prompt += f"\n\n{traits_block}"
 
-    provider: LLMProvider = get_provider(provider_name)
+    provider: LLMProvider = get_provider(provider_name, model)
     response: GenerateResponse = provider.generate(
         GenerateRequest(
             system_prompt=system_prompt,
@@ -135,6 +138,7 @@ def generate_episode(
             universe_canon=universe_facts,
             response_format="json",
             variant=variant,
+            max_tokens=2000,  # real models truncate mid-JSON at the 300 default
         )
     )
 
@@ -153,7 +157,24 @@ def generate_episode(
     if evaluation.status == "BLOCK":
         raise EpisodeBlockedError(evaluation)
 
-    episode = _persist(db, series, creator, next_number, draft)
+    if draft_only:
+        # A/B model comparisons: full generation + evaluation, nothing persisted
+        return GenerationResult(
+            draft=draft,
+            evaluation=evaluation,
+            episode=None,
+            prompt_version=version,
+            provider=provider.name,
+            model=response.model,
+            canon_used=canon,
+            memories_used=memories,
+            resolved_threads=[],
+        )
+
+    episode = _persist(
+        db, series, creator, next_number, draft,
+        provider=provider.name, model=response.model, prompt_version=version,
+    )
     resolved_threads = _resolve_threads(db, series, episode, open_threads, draft)
     return GenerationResult(
         draft=draft,
@@ -208,7 +229,14 @@ def _episode_title(premise: str) -> str:
 
 
 def _persist(
-    db: Session, series: Series, creator: Creator, number: int, draft: EpisodeDraft
+    db: Session,
+    series: Series,
+    creator: Creator,
+    number: int,
+    draft: EpisodeDraft,
+    provider: str = "",
+    model: str = "",
+    prompt_version: str = "",
 ) -> Episode:
     episode = Episode(
         creator_id=creator.id,
@@ -219,6 +247,9 @@ def _persist(
         synopsis=draft.synopsis,
         script=draft.script,
         status=EpisodeStatus.IDEA,
+        provider=provider,
+        model=model,
+        prompt_version=prompt_version,
     )
     db.add(episode)
     db.flush()

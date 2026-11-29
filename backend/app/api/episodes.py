@@ -204,6 +204,9 @@ class EpisodeRead(BaseModel):
     synopsis: str
     script: str
     status: str
+    provider: str = ""
+    model: str = ""
+    prompt_version: str = ""
     created_at: datetime
     updated_at: datetime
 
@@ -1235,6 +1238,8 @@ class GenerateEpisodeIn(BaseModel):
     variant: int = 0
     prompt_version: str | None = None
     provider: str | None = None
+    model: str | None = None
+    draft_only: bool = False
 
 
 class IssueRead(BaseModel):
@@ -1256,7 +1261,7 @@ class DraftRead(BaseModel):
 
 
 class GenerateEpisodeOut(BaseModel):
-    episode: EpisodeRead
+    episode: EpisodeRead | None = None  # None when draft_only
     draft: DraftRead
     evaluation_status: str
     issues: list[IssueRead]
@@ -1292,6 +1297,8 @@ def generate_episode_endpoint(
             prompt_version=payload.prompt_version,
             provider_name=payload.provider,
             variant=payload.variant,
+            model=payload.model,
+            draft_only=payload.draft_only,
         )
     except EpisodeBlockedError as exc:
         raise HTTPException(
@@ -1321,7 +1328,9 @@ def generate_episode_endpoint(
         script=result.draft.script,
     )
     return GenerateEpisodeOut(
-        episode=EpisodeRead.model_validate(result.episode),
+        episode=(
+            EpisodeRead.model_validate(result.episode) if result.episode else None
+        ),
         draft=draft,
         evaluation_status=result.evaluation.status,
         issues=[

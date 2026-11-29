@@ -14,13 +14,16 @@ class OpenAICompatibleProvider(LLMProvider):
         base_url: str = "",
         model: str = "",
         client: httpx.Client | None = None,
+        timeout: float = 300.0,
     ) -> None:
         self.api_key = api_key or settings.openai_api_key
         self.base_url = (base_url or settings.openai_base_url).rstrip("/")
         self.model = model or settings.openai_model
+        # local models are slow (cold load + CPU inference); hosted APIs are
+        # fast — 300s covers the slowest realistic local generation
         self._client = client or httpx.Client(
             base_url=self.base_url,
-            timeout=30.0,
+            timeout=timeout,
         )
 
     def generate(self, request: GenerateRequest) -> GenerateResponse:

@@ -12,6 +12,7 @@ PROMPT_VERSIONS: dict[str, str] = {
     "creator_prompt_v1": "creator_prompt_v1.md",
     "episode_prompt_v1": "episode_prompt_v1.md",
     "episode_prompt_v2": "episode_prompt_v2.md",
+    "episode_prompt_v3": "episode_prompt_v3.md",
     "concepts_prompt_v1": "concepts_prompt_v1.md",
     "cross_episode_prompt_v1": "cross_episode_prompt_v1.md",
     "agent_action_v1": "agent_action_v1.md",
@@ -102,7 +103,7 @@ def render_episode_prompt(
     json_schema: str,
     variant: int = 0,
     universe_facts: list[str] | None = None,
-    version: str = "episode_prompt_v2",
+    version: str = "episode_prompt_v3",
 ) -> str:
     if version not in PROMPT_VERSIONS:
         raise KeyError(f"unknown prompt version: {version}")

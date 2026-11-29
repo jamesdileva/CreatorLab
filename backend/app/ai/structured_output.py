@@ -69,15 +69,46 @@ class ParseError(ValueError):
 
 
 _FENCE = re.compile(r"```(?:json)?\s*(.+?)\s*```", re.DOTALL | re.IGNORECASE)
-_BRACES = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def _first_json_object(text: str) -> str | None:
+    """First balanced {...} in the text, honoring strings/escapes.
+
+    Real models append commentary or wrap JSON in prose; a greedy regex to
+    the last '}' breaks on that ("Extra data"), so scan properly instead.
+    """
+    start = text.find("{")
+    if start == -1:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return None
 
 
 def _extract_json(text: str) -> Any:
     match = _FENCE.search(text)
     candidate = match.group(1) if match else None
     if candidate is None:
-        brace = _BRACES.search(text)
-        candidate = brace.group(0) if brace else text
+        candidate = _first_json_object(text) or text
     return json.loads(candidate)
 
 

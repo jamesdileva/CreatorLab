@@ -176,9 +176,28 @@ def test_generation_persists_episode_and_scenes(client):
 
 def test_generation_records_prompt_and_model(client):
     body = _generate(client, 2).json()
-    assert body["prompt_version"] == "episode_prompt_v2"
+    assert body["prompt_version"] == "episode_prompt_v3"  # v3 is the default since Sprint 26.1
     assert body["model"] == "stub/deterministic-v1"
     assert body["canon_used"] == CANON
+    # provenance is persisted on the episode row itself (reproducibility, guide §9)
+    episode = client.get(f"/api/episodes/{body['episode']['id']}").json()
+    assert episode["provider"] == "stub"
+    assert episode["model"] == "stub/deterministic-v1"
+    assert episode["prompt_version"] == "episode_prompt_v3"
+
+
+def test_draft_only_returns_draft_without_persisting(client):
+    res = client.post(
+        f"/api/series/{client.series_id}/generate-episode",
+        json={"variant": 0, "draft_only": True},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["episode"] is None
+    assert body["draft"]["script"]
+    assert body["provider"] == "stub"
+    # nothing persisted: the series has no episodes
+    assert client.get(f"/api/series/{client.series_id}/episodes").json() == []
 
 
 def test_generation_unknown_prompt_version_400(client):

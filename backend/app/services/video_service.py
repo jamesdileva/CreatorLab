@@ -7,6 +7,7 @@ intermediate artifact is kept for debugging (guide §11).
 Character visuals come from the Sprint 5.2 identity renderer.
 """
 import json
+import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -160,6 +161,44 @@ def write_srt(segments: list[tuple[float, float, str]], path: Path) -> Path:
     return path
 
 
+_CUE_MAX_CHARS = 90  # a run-on sentence longer than this is split on words
+
+
+def _sentence_cues(
+    text: str, start: float, end: float
+) -> list[tuple[float, float, str]]:
+    """Split narration into sentence cues timed across the audio window.
+
+    One giant cue per scene overflows the libass canvas (only the last lines
+    stay visible), so each sentence becomes its own cue, weighted by length.
+    Cues never extend past `end`, the real end of the narration audio.
+    """
+    pieces: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        while len(sentence) > _CUE_MAX_CHARS:
+            cut = sentence.rfind(" ", 0, _CUE_MAX_CHARS)
+            if cut <= 0:
+                cut = _CUE_MAX_CHARS
+            pieces.append(sentence[:cut].strip())
+            sentence = sentence[cut:].strip()
+        pieces.append(sentence)
+    if not pieces:
+        return []
+    window = max(end - start, 0.1)
+    total = sum(len(p) for p in pieces) or 1
+    cues: list[tuple[float, float, str]] = []
+    cursor = start
+    for piece in pieces:
+        cue_end = cursor + window * len(piece) / total
+        cues.append((cursor, cue_end, piece))
+        cursor = cue_end
+    cues[-1] = (cues[-1][0], end, cues[-1][2])
+    return cues
+
+
 def _run_ffmpeg(args: list[str], label: str) -> None:
     out = subprocess.run(args, capture_output=True, text=True)
     if out.returncode != 0:
@@ -180,7 +219,8 @@ def _scene_clip(card: Path, wav: Path, duration: float, out_path: Path) -> None:
             "-i", str(wav),
             "-filter_complex", vf,
             "-map", "[v]", "-map", "1:a",
-            "-af", "apad",
+            # narration starts after SCENE_LEAD of silence, matching caption math
+            "-af", f"adelay={int(SCENE_LEAD * 1000)}:all=1,apad",
             "-t", f"{duration:.2f}",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-ar", "44100", "-ac", "1",
@@ -204,8 +244,8 @@ def _concat(clips: list[Path], list_path: Path, out_path: Path) -> None:
 def _burn_subtitles(video_in: Path, srt: Path, out_path: Path) -> None:
     srt_escaped = srt.as_posix().replace(":", r"\:")
     style = (
-        "FontName=Arial,FontSize=22,PrimaryColour=&HFFFFFF,"
-        "OutlineColour=&H80000000,BorderStyle=1,Outline=2,MarginV=140"
+        "FontName=Arial,FontSize=14,PrimaryColour=&HFFFFFF,"
+        "OutlineColour=&H80000000,BorderStyle=1,Outline=2,MarginV=12"
     )
     _run_ffmpeg(
         [
@@ -242,18 +282,23 @@ def render_short(
         synthesize_speech(text, wav, rate=rate, voice_id=voice_id)
         audio_dur = probe_duration(wav)
         card = out_dir / f"scene_{i + 1:02d}.png"
+        teaser = text[:60]
+        if len(text) > 60:  # never cut a word in half on the card
+            teaser = teaser[: teaser.rfind(" ")].rstrip(" ,:.") + "…"
         if identity is not None:
             render_identity_card(
                 identity,
                 scene.get("title") or f"Scene {i + 1}",
-                text[:120],
+                # short teaser only — the full narration lives in the burned
+                # sentence captions; a long preview collides with them
+                teaser,
                 card,
             )
             card_version = getattr(identity, "version", "identity-v1")
         else:
             make_scene_card(
                 scene.get("title") or f"Scene {i + 1}",
-                text[:120],
+                teaser,
                 card,
                 index=i,
                 total=len(scenes),
@@ -262,7 +307,8 @@ def render_short(
             card_version = "card-v1"
         planned.append(
             {"title": scene.get("title") or f"Scene {i + 1}", "text": text,
-             "wav": wav, "card": card, "duration": audio_dur + SCENE_LEAD + SCENE_TAIL}
+             "wav": wav, "card": card, "duration": audio_dur + SCENE_LEAD + SCENE_TAIL,
+             "audio_dur": audio_dur}
         )
 
     total = sum(s["duration"] for s in planned)
@@ -282,7 +328,15 @@ def render_short(
         clip = out_dir / f"clip_{i + 1:02d}.mp4"
         _scene_clip(scene["card"], scene["wav"], scene["duration"], clip)
         clips.append(clip)
-        segments.append((cursor + SCENE_LEAD, cursor + scene["duration"] - SCENE_TAIL, scene["text"]))
+        # narration occupies [lead, lead + audio] within the clip; captions
+        # must never run past the actual audio end (padded tails stay quiet)
+        segments.extend(
+            _sentence_cues(
+                scene["text"],
+                cursor + SCENE_LEAD,
+                cursor + SCENE_LEAD + scene["audio_dur"],
+            )
+        )
         cursor += scene["duration"]
 
     joined = out_dir / "joined.mp4"

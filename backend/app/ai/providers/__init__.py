@@ -22,17 +22,19 @@ __all__ = [
 ]
 
 
-def get_provider(name: str | None = None) -> LLMProvider:
+def get_provider(name: str | None = None, model: str | None = None) -> LLMProvider:
     resolved = (name or settings.llm_provider or "stub").lower()
     if resolved == "stub":
         return StubProvider()
     if resolved == "openai":
-        return OpenAICompatibleProvider()
+        return OpenAICompatibleProvider(model=model or "")
     if resolved == "ollama":
         # Ollama exposes an OpenAI-compatible endpoint and ignores the key.
-        return OpenAICompatibleProvider(
+        provider = OpenAICompatibleProvider(
             api_key=settings.ollama_api_key,
             base_url=settings.ollama_base_url,
-            model=settings.ollama_model,
+            model=model or settings.ollama_model,
         )
+        provider.name = "ollama"  # provenance: resolved branch, not wire format
+        return provider
     raise ValueError(f"unknown LLM provider: {resolved}")

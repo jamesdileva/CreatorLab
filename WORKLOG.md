@@ -1261,3 +1261,65 @@ round-trip incl. 404). `npm run build` OK. Suite verified file-by-file (56 files
 green) because monolithic runs keep getting killed by the environment.
 **Commit:** Sprint 25.1 commit + push to `main`.
 
+
+## 2026-11-28 — First Real End-to-End Run (Phase 25 calibration)
+
+**Plan:** answer the Phase 25 question on real data. Discovery first: all prior
+pipeline data lived in `creatorlab.db` (SQLite), which no longer exists — prior
+"Live" notes were pipeline/sim data, never real YouTube uploads. Rebuilt the
+slate through the app itself and did the project's first real publish + checkpoint.
+**Run:** seed (5 creators, 25 viewers) → 3 series × 3 episodes (Hank /
+Alex.exe / Willow; hook-strength synopses + interest-vocabulary premises after
+the stub audience scored flat text identically) → 9 sim runs
+(stub/deterministic-v1, seed 0, spread 0.518–0.676) → 9 renders (15–43s Shorts;
+`EpisodeCreate` ignores `script` — patched via PATCH) → user OAuth (channel
+UCfCPlYMIhPDaFs7dlGGtqtg) → **9 unlisted YouTube uploads (first real publishes)**.
+**Checkpoint (snapshot #1, uuid 44df1f9a): outcome = mixed → "use selectively".**
+Overall n=9, directional 0.556 (Δ vs random +0.056), Spearman 0.167, top-1 0.333.
+By creator (each n=3, gated `insufficient`): hank 0.667, alex-exe 0.667,
+willow 0.333. No human panel: the user could not meaningfully rank the stub-quality
+content — content polish blocks the human signal, not the tooling.
+**Issues found (fix candidates):** (1) burned subtitles out of sync / only show
+the last lines — renderer SRT timing bug; (2) content flow needs a real LLM
+provider (stub scripts are placeholder-grade). Metrics watcher keeps collecting
+the 15m/1h/6h/24h ladder; re-run the checkpoint as reality accumulates.
+
+## 2026-11-28 — Sprint 26.1 — Sentence-level captions + Ollama script generation
+
+**Plan:** fix the two first-run issues (subtitle sync/overflow, placeholder
+scripts) and wire real script generation through the provider abstraction, A/B
+testing the user's local Ollama models before choosing one. Simulator stays on
+the deterministic stub so the Phase 25 baseline stays comparable.
+**Implement:** `video_service.py`: `_sentence_cues` splits narration into
+sentence-level SRT cues weighted by length across the real audio window (the
+old one-giant-cue-per-scene overflowed the libass canvas — only the last lines
+were visible); `_scene_clip` now delays audio by `SCENE_LEAD` (the 0.4s lead
+the caption math assumed never existed in the audio); cue ends capped at audio
+end; burn style FontSize 22→14, MarginV 140→12; card text preview 120→60 chars
+(teaser, word-safe) so burned captions and card text no longer collide.
+`providers/__init__.py`: `get_provider(name, model=...)` per-request model
+override; ollama branch reports `name="ollama"` for provenance.
+`openai_compatible.py`: timeout 30s→300s (local cold loads + CPU inference).
+`structured_output.py`: `_extract_json` brace-matches the first balanced
+object (prose-wrapped/trailing-commentary JSON). `episode_service.py`:
+max_tokens 2000 for episode generation, `JSON_SCHEMA` now includes
+`resolves_thread`, `draft_only` mode (generate+evaluate without persisting),
+default prompt `episode_prompt_v3` (new file: 90-120 word budget, hook/beat/
+payoff structure, EXACTLY 3 scenes), provenance persisted on `Episode`
+(provider/model/prompt_version columns; dev DB migrated via ALTER).
+`api/episodes.py`: `model` + `draft_only` fields. New
+`scripts/compare_llm_models.py` writes immutable EXPERIMENT records; slate
+scripts from the first real run committed (`seed_checkpoint_slate.py`,
+`patch_checkpoint_scripts.py`).
+**Verify:** `pytest` → **422 passed** (6 new: cue timing/windows/args, factory
+model override, draft_only no-persist, provenance persistence). Re-rendered
+eps 1+5: captions.srt shows 16 sentence cues inside the audio window; frame
+extraction confirms clean bottom-anchored captions.
+**Model A/B (EXPERIMENT-0010/0011/0012):** 0010 exposed the 30s timeout +
+thinking-model content-empty failure (qwen3.5 needs native `/api/chat`
+`think:false`; future work); 0011 exposed the 1-scene validation failure
+(prompt amended, noted in-record); 0012: 12/12 clean — llama3.1:8b best
+in-character voice (71-114 words), granite3.3:2b fastest (7-11s) and closest
+to the word budget, phi4-mini serviceable, qwen2.5:7b-instruct ignores the
+budget (29-48 words). Winner pick pending user review of the drafts;
+OLLAMA_MODEL in .env set after the pick.

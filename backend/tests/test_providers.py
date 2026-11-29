@@ -68,6 +68,19 @@ def test_factory_rejects_unknown():
         get_provider("nonexistent-provider")
 
 
+def test_factory_model_override():
+    """Sprint 26.1: per-request model selection for A/B comparisons."""
+    ollama = get_provider("ollama", model="qwen2.5:7b")
+    assert isinstance(ollama, OpenAICompatibleProvider)
+    assert ollama.model == "qwen2.5:7b"
+    assert ollama.name == "ollama"  # provenance records the resolved branch
+    openai = get_provider("openai", model="gpt-test")
+    assert isinstance(openai, OpenAICompatibleProvider)
+    assert openai.model == "gpt-test"
+    # without an override, the configured default model applies
+    assert get_provider("ollama").model != ""
+
+
 def _openai_client(handler) -> OpenAICompatibleProvider:
     transport = httpx.MockTransport(handler)
     client = httpx.Client(transport=transport, base_url="https://api.test/v1")

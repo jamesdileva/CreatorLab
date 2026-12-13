@@ -1566,5 +1566,12 @@ Piper+ffmpeg, QA API — ALL PASS. Test data dir cleaned from the bundle.
 **Notes:** Ollama/llama3.1:8b and Crash/Jessica voices stay external (stub
 generation works fully offline); bundle artifacts gitignored, spec committed
 as the reproducible recipe. Console-mode exe (logs visible) for now.
+**Post-release fix (same day):** first user launch hit the still-running dev
+server on 8001 — the exe failed to bind but its /health poll was answered by
+the *old* backend, so it opened the browser onto a server without UI serving
+(404). Entry hardened: bind-probe pre-flight with actionable error (exit 2),
+server-thread-death detection (exit 3), and browser-open only after
+/dashboard itself answers. Verified both ways (conflict -> exit 2 message;
+free port -> dashboard 200).
 **Next:** user shares slate links -> metrics -> checkpoint #2; polish pass
 at the end; EXPERIMENT namespace rename still queued.

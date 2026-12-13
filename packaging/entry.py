@@ -7,11 +7,22 @@ thread, waits for /health, then opens the browser. Also runnable unpackaged:
 """
 import argparse
 import os
+import socket
 import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+
+def _port_free(host: str, port: int) -> bool:
+    """True when nothing is listening on host:port (bind probe)."""
+    with socket.socket() as sock:
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
 
 
 def _writable_data_dir(preferred: Path) -> Path:
@@ -69,6 +80,13 @@ def main(argv=None) -> int:
     if ffmpeg_bin is not None and ffmpeg_bin.is_dir():
         os.environ["PATH"] = f"{ffmpeg_bin};{os.environ.get('PATH', '')}"
 
+    if not _port_free(args.host, args.port):
+        print(f"ERROR: {args.host}:{args.port} is already in use.", file=sys.stderr)
+        print("Another CreatorLab (likely the dev server) is probably running there.")
+        print("Stop it with: powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Stop")
+        print(f"Or run this exe on another port: CreatorLab.exe --port {args.port + 1} --no-browser")
+        return 2
+
     import uvicorn
 
     from app.main import app
@@ -85,20 +103,43 @@ def main(argv=None) -> int:
     thread.start()
 
     deadline = time.time() + 30
+    healthy = False
     while time.time() < deadline:
+        if not thread.is_alive():
+            print(
+                "ERROR: server thread exited during startup (see log above).",
+                file=sys.stderr,
+            )
+            return 3
         try:
             with urllib.request.urlopen(f"{url}/health", timeout=2) as resp:
                 if resp.status == 200:
+                    healthy = True
                     break
         except Exception:  # noqa: BLE001 - poll until up or deadline
             time.sleep(0.5)
-    else:
+    if not healthy:
         print("WARNING: backend did not answer /health within 30s", file=sys.stderr)
 
     if not args.no_browser:
-        import webbrowser
+        # Only open the browser once the UI itself answers — a stale dev
+        # server on this port would 404 /dashboard (seen in the wild).
+        ui_ok = False
+        try:
+            with urllib.request.urlopen(f"{url}/dashboard", timeout=3) as resp:
+                ui_ok = resp.status == 200
+        except Exception:  # noqa: BLE001 - reported below
+            ui_ok = False
+        if ui_ok:
+            import webbrowser
 
-        webbrowser.open(f"{url}/dashboard")
+            webbrowser.open(f"{url}/dashboard")
+        else:
+            print(
+                "WARNING: /dashboard did not answer — something else may be "
+                f"serving on {url}. Open {url}/dashboard manually to check.",
+                file=sys.stderr,
+            )
 
     try:
         thread.join()

@@ -353,6 +353,27 @@ def test_piper_inprocess_dispatch(tmp_path, monkeypatch):
     assert calls["length_scale"] == 0.833
 
 
+def test_entry_port_free():
+    """Packaging entrypoint: _port_free distinguishes busy vs free (26.8 fix)."""
+    import importlib.util
+    import socket
+    from pathlib import Path
+
+    entry_path = (
+        Path(__file__).resolve().parents[2] / "packaging" / "entry.py"
+    )
+    spec = importlib.util.spec_from_file_location("creatorlab_entry", entry_path)
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        port = held.getsockname()[1]
+        assert entry._port_free("127.0.0.1", port) is False
+    assert entry._port_free("127.0.0.1", port) is True
+
+
 def test_resolve_frontend_dist_env(tmp_path, monkeypatch):
     from app import main as main_module
 

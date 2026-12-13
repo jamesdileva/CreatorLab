@@ -22,9 +22,25 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 
 if (-not $SkipNpm) {
-    Write-Host "building frontend..."
-    npm --prefix (Join-Path $Root "frontend") run build
-    if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+    # Packaged UI is served by the backend itself -> bake a RELATIVE api base
+    # (empty VITE_API_URL) so calls are same-origin on any host/port.
+    # .env.local (written by scripts/dev.ps1 for Vite dev) is restored after.
+    Write-Host "building frontend (same-origin api base)..."
+    $envLocal = Join-Path $Root "frontend\.env.local"
+    $hadEnvLocal = Test-Path $envLocal
+    $originalEnvLocal = ""
+    if ($hadEnvLocal) { $originalEnvLocal = Get-Content $envLocal -Raw }
+    try {
+        Set-Content -Path $envLocal -Value "VITE_API_URL=`n" -Encoding ASCII
+        npm --prefix (Join-Path $Root "frontend") run build
+        if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+    } finally {
+        if ($hadEnvLocal) {
+            Set-Content -Path $envLocal -Value $originalEnvLocal -Encoding ASCII
+        } else {
+            Remove-Item $envLocal -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 $stageBin = Join-Path $Root "packaging\stage\ffmpeg\bin"

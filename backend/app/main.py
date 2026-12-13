@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -35,6 +36,21 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="CreatorLab", version="0.1.1", lifespan=lifespan)
+# Dev UI (Vite :5173) and packaged UI call the API cross-origin with JSON
+# content-type, which preflights; without this every UI call failed 405.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:8001",
+        "http://127.0.0.1:8001",
+    ],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
 app.include_router(creators_router)
 app.include_router(character_development_router)
 app.include_router(checkpoint_router)

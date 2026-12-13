@@ -1573,5 +1573,28 @@ the *old* backend, so it opened the browser onto a server without UI serving
 server-thread-death detection (exit 3), and browser-open only after
 /dashboard itself answers. Verified both ways (conflict -> exit 2 message;
 free port -> dashboard 200).
+
+---
+
+## 2026-12-13 — Sprint 26.8.1 — Exe UI fix: CORS + dark theme + same-origin API
+
+**Plan:** user launched the exe: unstyled white UI, tabs "network error",
+dashboard health offline, `OPTIONS /api/... 405` in the log.
+**Diagnosis (three stacked issues):** (1) no CORS middleware anywhere — the
+browser page origin (`127.0.0.1:8001`) vs baked API base (`localhost:8001`)
+are different origins, JSON calls preflight, preflight got 405 (the dev UI
+had the same silent defect); (2) the app had *no stylesheet at all* — every
+page is inline styles, so the exe UI was raw browser-default white;
+(3) packaged build baked an absolute API base from `frontend/.env.local`.
+**Implement:** `CORSMiddleware` in `main.py` (dev+exe origins, GET/POST/
+PATCH/DELETE/OPTIONS); `frontend/src/index.css` dark chrome (body #14171c,
+controls/buttons/tables/links, `color-scheme: dark`) imported in `main.tsx`;
+`build_exe.ps1` builds with empty `VITE_API_URL` (relative same-origin calls,
+`.env.local` swapped aside and restored).
+**Verify:** CORS preflight unit test; live on rebuilt exe: `/dashboard` 200,
+CSS asset 200 `text/css` with dark rules, OPTIONS preflight 200 + ACAO echo,
+cross-origin GET 200 + ACAO. Exe rebuilt (815MB), test data cleaned.
+**Next:** user retests the exe; share-links -> checkpoint #2 when ready;
+polish pass at the end (now with a dark base to polish).
 **Next:** user shares slate links -> metrics -> checkpoint #2; polish pass
 at the end; EXPERIMENT namespace rename still queued.

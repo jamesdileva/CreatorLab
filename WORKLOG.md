@@ -1504,3 +1504,39 @@ gitignored.
 OK (61 modules); live: `dev.ps1 -Stop`/start cycle, `/health`, frontend 200,
 `/api/qa` → `[]`, doctor 8/8 PASS (qa_notes table auto-created on boot).
 **Next:** Sprint 26.7 series-development batch (Ep5/6 x Hank/Alex/Willow).
+
+---
+
+## 2026-12-13 — Sprint 26.7 — Series development batch (Ep5/Ep6 x3)
+
+**Plan:** two more episodes per series (Hank/Alex.exe/Willow) as a developing
+arc: seed one open thread per series before Ep5, resolve it in Ep6
+(roadmap 2.3 path with real LLM drafts). Generate/sim/render/publish unlisted
++ bind experiments 13-18, same flow as 26.5.
+**Threads seeded:** "The sensor subscription deadline" (Hank),
+"The shelter data scare" (Alex.exe), "The town hall hearing" (Willow).
+**Run:**
+- Ep13 Hank Ep5 *The Sensor Subscription* — 72w PASS, sim 0.435, render_37
+  21.7s, `cP4mG7iCaJc`
+- Ep14 Alex Ep5 *Pawsome Match Goes Viral* — 92w PASS (draft claimed the
+  thread resolution; service resolved it — Ep6 therefore opens past it),
+  sim 0.435, render_38 37.4s, `UOJI4VDX48I`
+- Ep15 Willow Ep5 *The Hearing* — 51w PASS, sim 0.389, render_39 20.8s,
+  `I7MbxLgEcJ4`
+- Ep16 Hank Ep6 *Old Red's Revenge* — 109w PASS after 1 word-guard retry,
+  thread RESOLVED, sim 0.435, render_40 30.9s, `LDL-d2WZ65s`
+- Ep17 Alex Ep6 *Human in the Loop* — 72w REVIEW (thread_not_found: already
+  resolved in Ep5; correctly non-mutating), sim 0.435, render_41 29.9s,
+  `5A9RQ5YD6Lk`
+- Ep18 Willow Ep6 *Roots Run Deep* — 127w PASS, thread RESOLVED, sim 0.480
+  (best Willow yet); first render rejected (48.4s > 45s cap — the 130w guard
+  still isn't render-safe for slower voices), script trimmed 127->107w
+  post-sim (middle only, hook thread-resolution unchanged), render_43 42.2s,
+  `Wc_mJ9MMG1w`
+All six threads now RESOLVED; experiments 13-18 bound with baseline snapshots
+(0 views at t+0). Notebook-writer collision recurred (DB exp 13-18 notebooks
+overwrote committed `EXPERIMENT-0013..0016.md`); committed records restored,
+stray 0017/0018 notebook files removed — rename-scheme follow-up stands.
+**Next:** user shares unlisted links for real views (9 candidates now: Eps
+10-12 + 13-18); then metrics ladder -> reality-gaps -> checkpoint #2.
+Polish/QA refinement pass deferred to the end per user direction.

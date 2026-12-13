@@ -1,8 +1,11 @@
 """CreatorLab backend — Sprint 1.1: health + creator CRUD."""
+import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.creators import router as creators_router
@@ -54,3 +57,36 @@ app.mount("/media", StaticFiles(directory="media"), name="media")
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "creatorlab", "version": "0.1.1"}
+
+
+def _resolve_frontend_dist() -> Path | None:
+    """Locate the built SPA (packaged exe sets CREATORLAB_FRONTEND_DIST)."""
+    candidates: list[Path] = []
+    env_dist = os.environ.get("CREATORLAB_FRONTEND_DIST")
+    if env_dist:
+        candidates.append(Path(env_dist))
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "frontend" / "dist")
+    candidates.append(Path(__file__).resolve().parent.parent.parent / "frontend" / "dist")
+    for candidate in candidates:
+        if (candidate / "index.html").is_file():
+            return candidate
+    return None
+
+
+# Packaged mode (Sprint 26.8): one process serves the built frontend.
+# Opt-in via CREATORLAB_SERVE_UI=1 so dev (Vite on :5173) is unaffected.
+_FRONTEND_DIST = (
+    _resolve_frontend_dist() if os.environ.get("CREATORLAB_SERVE_UI") == "1" else None
+)
+if _FRONTEND_DIST is not None:
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="frontend-assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def _spa_fallback(path: str):
+        if path.startswith(("api/", "media/", "health", "docs")) or path == "openapi.json":
+            raise HTTPException(status_code=404, detail="not found")
+        return FileResponse(_FRONTEND_DIST / "index.html")

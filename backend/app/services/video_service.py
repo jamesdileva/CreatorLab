@@ -8,6 +8,7 @@ Character visuals come from the Sprint 5.2 identity renderer.
 """
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -111,7 +112,32 @@ def _synthesize_edge(
     return wav_path
 
 
-PIPER_VOICE_DIR = Path("media/voices/piper")
+PIPER_VOICE_DIR = Path(os.environ.get("CREATORLAB_VOICE_DIR", "media/voices/piper"))
+_PIPER_VOICE_CACHE: dict[str, object] = {}
+
+
+def _synthesize_piper_inprocess(
+    text: str, wav_path: Path, model: Path, length_scale: float
+) -> Path:
+    """In-process Piper (frozen exe mode): no `python -m piper` subprocess."""
+    import wave
+
+    try:
+        from piper_tts.config import SynthesisConfig
+        from piper_tts.voice import PiperVoice
+    except ImportError:  # piper-tts <1.2 exposed the old `piper` namespace
+        from piper.config import SynthesisConfig  # type: ignore[no-redef]
+        from piper.voice import PiperVoice  # type: ignore[no-redef]
+    key = str(model)
+    voice = _PIPER_VOICE_CACHE.get(key)
+    if voice is None:
+        voice = PiperVoice.load(str(model))
+        _PIPER_VOICE_CACHE[key] = voice
+    with wave.open(str(wav_path), "wb") as wf:
+        voice.synthesize_wav(
+            text, wf, SynthesisConfig(length_scale=length_scale)
+        )
+    return wav_path
 
 
 def _synthesize_piper(
@@ -121,7 +147,9 @@ def _synthesize_piper(
 
     Models live under media/voices/piper/ (gitignored, ~63MB each, from
     huggingface rhasspy/piper-voices). SAPI-style rate maps to Piper's
-    length_scale (175 -> 1.0; higher rate -> shorter/faster).
+    length_scale (175 -> 1.0; higher rate -> shorter/faster). Frozen builds
+    set CREATORLAB_PIPER_INPROCESS=1 (subprocess `python -m piper` cannot
+    work when sys.executable is the app itself).
     """
     model = PIPER_VOICE_DIR / f"{voice_name}.onnx"
     if not model.is_file():
@@ -130,6 +158,14 @@ def _synthesize_piper(
             "(download from huggingface.co/rhasspy/piper-voices)"
         )
     length_scale = round(175 / rate, 3) if rate else 1.0
+    if os.environ.get("CREATORLAB_PIPER_INPROCESS") == "1":
+        try:
+            _synthesize_piper_inprocess(text, wav_path, model, length_scale)
+        except Exception as exc:
+            raise VideoError(f"piper in-process synthesis failed ({voice_name}): {exc}") from exc
+        if not wav_path.is_file() or wav_path.stat().st_size == 0:
+            raise VideoError(f"piper produced no audio for voice {voice_name}")
+        return wav_path
     proc = subprocess.run(
         [
             sys.executable, "-m", "piper",

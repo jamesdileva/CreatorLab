@@ -326,6 +326,48 @@ def test_synthesize_piper_missing_model(tmp_path, monkeypatch):
         )
 
 
+def test_piper_inprocess_dispatch(tmp_path, monkeypatch):
+    """Frozen mode (CREATORLAB_PIPER_INPROCESS=1) routes to the in-process API."""
+    monkeypatch.setenv("CREATORLAB_PIPER_INPROCESS", "1")
+    monkeypatch.setattr(video_service, "PIPER_VOICE_DIR", tmp_path)
+    (tmp_path / "en_US-ryan-medium.onnx").write_bytes(b"fake-model")
+    calls: dict = {}
+
+    def fake_inprocess(text, wav_path, model, length_scale):
+        calls.update(text=text, model=str(model), length_scale=length_scale)
+        wav_path.write_bytes(b"fake-wav")
+        return wav_path
+
+    monkeypatch.setattr(
+        video_service, "_synthesize_piper_inprocess", fake_inprocess
+    )
+    wav = video_service.synthesize_speech(
+        "Hello there.",
+        tmp_path / "s.wav",
+        rate=210,
+        voice_id="piper:en_US-ryan-medium",
+    )
+    assert wav.is_file() and wav.read_bytes() == b"fake-wav"
+    assert calls["text"] == "Hello there."
+    assert calls["model"].endswith("en_US-ryan-medium.onnx")
+    assert calls["length_scale"] == 0.833
+
+
+def test_resolve_frontend_dist_env(tmp_path, monkeypatch):
+    from app import main as main_module
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>creatorlab</html>")
+    monkeypatch.setenv("CREATORLAB_FRONTEND_DIST", str(dist))
+    assert main_module._resolve_frontend_dist() == dist
+
+    monkeypatch.setenv("CREATORLAB_FRONTEND_DIST", str(tmp_path / "nope"))
+    resolved = main_module._resolve_frontend_dist()
+    # falls through to the repo/{_MEIPASS} candidate when the env path misses
+    assert resolved is None or (resolved / "index.html").is_file()
+
+
 def test_distribute_sentences_reconstructs_input():
     sentences = ["A" * 90 + ".", "B" * 10 + ".", "C" * 10 + "."]
     groups = video_service._distribute_sentences(sentences, 3)

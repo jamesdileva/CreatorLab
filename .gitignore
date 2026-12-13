@@ -18,6 +18,11 @@ dist/
 # Media artifacts (keep dirs, ignore large binaries)
 media/voices/
 media/samples/
+# PyInstaller packaging (Sprint 26.8)
+packaging/dist/
+packaging/build/
+packaging/stage/
+packaging/.venv/
 media/generated/*
 media/approved/*
 media/published/*

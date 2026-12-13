@@ -1540,3 +1540,31 @@ stray 0017/0018 notebook files removed — rename-scheme follow-up stands.
 **Next:** user shares unlisted links for real views (9 candidates now: Eps
 10-12 + 13-18); then metrics ladder -> reality-gaps -> checkpoint #2.
 Polish/QA refinement pass deferred to the end per user direction.
+
+---
+
+## 2026-12-13 — Sprint 26.8 — Portable exe (PyInstaller full bundle)
+
+**Plan:** 1-click packaging (user picked full bundle over lean).
+**Implement:** backend serves the built frontend when `CREATORLAB_SERVE_UI=1`
+(StaticFiles `/assets` + SPA fallback, registered last so dev/Vite is
+unaffected); `CREATORLAB_VOICE_DIR` env override + in-process Piper branch
+(`CREATORLAB_PIPER_INPROCESS=1`, cached `PiperVoice.load`, `synthesize_wav` —
+the `python -m piper` subprocess cannot exist inside a frozen exe);
+`packaging/entry.py` (data-dir resolution exe-adjacent else %LOCALAPPDATA%,
+env setup, uvicorn thread, health-wait, browser open, `--port/--no-browser`);
+`packaging/CreatorLab.spec` (datas: frontend/dist, prompt templates, 3 cast
+voices; binaries: staged ffmpeg; hiddenimports incl. uvicorn/piper_tts;
+safety excludes); `packaging/build_exe.ps1` (npm build, ffmpeg staging from
+PATH minus ffplay, **clean-venv build** — a global-env build ballooned to
+2GB with torch/polars/cv2 dragged in by analysis; venv rebuild = 815MB).
+**Verify:** `pytest` → **445 passed** (in-process dispatch + dist resolution
+tests); packaged-exe smoke from a foreign cwd with ffmpeg stripped from
+PATH: SPA + JS assets 200, create creator/series, stub generate (caught and
+fixed missing prompt-template datas), sim, approve, render READY with bundled
+Piper+ffmpeg, QA API — ALL PASS. Test data dir cleaned from the bundle.
+**Notes:** Ollama/llama3.1:8b and Crash/Jessica voices stay external (stub
+generation works fully offline); bundle artifacts gitignored, spec committed
+as the reproducible recipe. Console-mode exe (logs visible) for now.
+**Next:** user shares slate links -> metrics -> checkpoint #2; polish pass
+at the end; EXPERIMENT namespace rename still queued.

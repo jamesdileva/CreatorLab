@@ -55,6 +55,23 @@ Notes:
   videos on demand (the backend scheduler also sweeps every 15 min when
   `ENABLE_SCHEDULER` is set).
 
+## Portable exe (Sprint 26.8, optional)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging/build_exe.ps1
+# -> packaging/dist/CreatorLab/CreatorLab.exe (~815 MB, onedir bundle)
+```
+
+Double-click `CreatorLab.exe`: it creates `CreatorLabData/` next to itself
+(SQLite DB, media, secrets), serves API + UI on `http://localhost:8001`
+(browser auto-opens), and bundles the frontend, FFmpeg, and the three cast
+Piper voices (Hank=ryan, Alex.exe=alan, Willow=amy). Crash/
+Jessica voices and real-LLM script generation (Ollama + llama3.1:8b) stay
+external; without Ollama the app runs on the deterministic stub. Flags:
+`CreatorLab.exe --port 8002 --no-browser`. The bundle dir is gitignored —
+build artifacts are never committed; `packaging/CreatorLab.spec` is the
+reproducible recipe.
+
 ## MVP scope
 
 - 2 fictional creators: Hank, Alex.exe (see `docs/creator-specs/`)

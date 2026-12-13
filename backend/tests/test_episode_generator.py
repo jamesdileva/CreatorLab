@@ -3,6 +3,8 @@
 Roadmap verification: generate five episodes and confirm they do not
 contradict established facts.
 """
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -74,6 +76,15 @@ def test_parse_episode_draft_fenced_json():
 def test_parse_episode_draft_rejects_garbage():
     with pytest.raises(ParseError):
         parse_episode_draft("nope, not json at all")
+
+
+def test_parse_concepts_bare_array_with_prose():
+    """Sprint 26.2: real models emit bare JSON arrays, sometimes with prose."""
+    from app.ai.structured_output import parse_concepts
+
+    text = 'Sure! Here are the ideas:\n[{"title": "A", "premise": "p1"}, {"title": "B", "premise": "p2"}, {"title": "C", "premise": "p3"}]\nHope this helps!'
+    items = parse_concepts(text)
+    assert [i.title for i in items] == ["A", "B", "C"]
 
 
 def test_parse_episode_draft_rejects_too_few_scenes():
@@ -216,3 +227,102 @@ def test_generation_unknown_series_404(client):
 def test_generation_ended_series_400(client):
     client.delete(f"/api/series/{client.series_id}")
     assert _generate(client, 0).status_code == 400
+
+
+# ---------- Sprint 26.2: topic steering + word-count guard ----------
+
+
+def _draft_json(script: str) -> str:
+    return json.dumps(
+        {
+            "premise": "Hank talks to Old Red about the harvest.",
+            "synopsis": "Hank considers the harvest and a new sensor kit for Old Red.",
+            "scenes": [
+                {"title": "Field", "direction": "wide"},
+                {"title": "Barn", "direction": "close"},
+                {"title": "Fair", "direction": "wide"},
+            ],
+            "script": script,
+            "resolves_thread": None,
+        }
+    )
+
+
+class _FakeProvider:
+    """Queue-backed provider double; name != stub so the word guard applies."""
+
+    name = "ollama"
+
+    def __init__(self, texts: list[str]) -> None:
+        self._texts = texts
+        self.requests = []
+
+    def generate(self, request):
+        from app.ai.providers.base import GenerateResponse
+
+        self.requests.append(request)
+        idx = min(len(self.requests) - 1, len(self._texts) - 1)
+        return GenerateResponse(text=self._texts[idx], model="fake-model")
+
+
+SHORT_SCRIPT = " ".join(["harvest", "tractor", "field", "barn"] * 8)  # 32 words
+LONG_SCRIPT = " ".join(["harvest"] * 141)  # > MAX_SCRIPT_WORDS (130)
+
+
+def _install_fake(monkeypatch, texts: list[str]) -> _FakeProvider:
+    fake = _FakeProvider(texts)
+    monkeypatch.setattr(
+        "app.services.episode_service.get_provider", lambda *a, **k: fake
+    )
+    return fake
+
+
+def test_topic_steers_generation_prompt(client, monkeypatch):
+    fake = _install_fake(monkeypatch, [_draft_json(SHORT_SCRIPT)])
+    topic = "The Tractor Whisperer: Old Red breaks down at harvest"
+    res = client.post(
+        f"/api/series/{client.series_id}/generate-episode",
+        json={"provider": "ollama", "topic": topic},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert topic in fake.requests[0].system_prompt
+    assert fake.requests[0].topic == topic
+    assert body["word_count"] == 32
+    assert body["attempts"] == 1
+
+
+def test_overlong_script_regenerated(client, monkeypatch):
+    fake = _install_fake(
+        monkeypatch, [_draft_json(LONG_SCRIPT), _draft_json(SHORT_SCRIPT)]
+    )
+    res = client.post(
+        f"/api/series/{client.series_id}/generate-episode",
+        json={"provider": "ollama"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["attempts"] == 2
+    assert body["word_count"] == 32
+    assert len(fake.requests) == 2
+    episode = client.get(f"/api/episodes/{body['episode']['id']}").json()
+    assert len(episode["script"].split()) == 32
+
+
+def test_overlong_script_exhausts_attempts(client, monkeypatch):
+    fake = _install_fake(monkeypatch, [_draft_json(LONG_SCRIPT)])
+    res = client.post(
+        f"/api/series/{client.series_id}/generate-episode",
+        json={"provider": "ollama"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["attempts"] == 3
+    assert len(fake.requests) == 3
+    assert body["word_count"] == 141  # final attempt persisted as-is
+
+
+def test_stub_generation_single_attempt(client):
+    body = _generate(client, 0).json()
+    assert body["attempts"] == 1
+    assert body["word_count"] > 0

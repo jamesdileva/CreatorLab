@@ -99,6 +99,7 @@ def generate_concepts(
             response_format="concepts",
             count=count,
             topic=topic,
+            max_tokens=2000,  # real models truncate the array at the 300 default
         )
     )
 

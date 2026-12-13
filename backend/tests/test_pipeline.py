@@ -119,7 +119,12 @@ def test_render_records_artifacts(client, episode):
     assert len([a for a in detail["assets"] if a["kind"] == "voice"]) == 3
     video_asset = [a for a in detail["assets"] if a["kind"] == "video"][0]
     assert video_asset["duration"] == render["total_duration"]
-    assert detail["render"]["card_version"] in ("card-v1", "identity-v1")
+    assert detail["render"]["card_version"] in (
+        "card-v1",
+        "identity-v1",
+        "identity-card-v2",
+        "identity-card-v3",
+    )
 
 
 def test_renders_listed_and_404s(client, episode):

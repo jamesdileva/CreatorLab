@@ -45,6 +45,15 @@ class GenerationResult:
     canon_used: list[str]
     memories_used: list[str]
     resolved_threads: list[str]
+    attempts: int = 1  # generation tries used (word-guard retries; >1 only for real providers)
+    word_count: int = 0  # script word count of the returned draft
+
+
+# Real-model scripts vary wildly in length (EXPERIMENT-0016: 44-192 words);
+# over-long drafts bust the ~45s render cap, so regenerate up to this many
+# attempts. The deterministic stub is exempt (one attempt, bit-identical).
+MAX_SCRIPT_WORDS = 130
+MAX_GENERATION_ATTEMPTS = 3
 
 
 class EpisodeBlockedError(Exception):
@@ -69,6 +78,7 @@ def generate_episode(
     variant: int = 0,
     model: str | None = None,
     draft_only: bool = False,
+    topic: str | None = None,
 ) -> GenerationResult:
     """Generate + evaluate a draft. Persists unless BLOCKED or draft_only."""
     version = prompt_version or "episode_prompt_v3"
@@ -122,40 +132,63 @@ def generate_episode(
     if traits_block:
         system_prompt += f"\n\n{traits_block}"
 
-    provider: LLMProvider = get_provider(provider_name, model)
-    response: GenerateResponse = provider.generate(
-        GenerateRequest(
-            system_prompt=system_prompt,
-            user_message="Write the next episode of this series now.",
-            persona=PersonaHint(
-                name=creator.name,
-                interests=creator.interests,
-                humor_style=creator.humor_style,
-                voice_style=creator.voice_style,
-            ),
-            memories=memories,
-            threads=open_threads,
-            universe_canon=universe_facts,
-            response_format="json",
-            variant=variant,
-            max_tokens=2000,  # real models truncate mid-JSON at the 300 default
+    topic_text = (topic or "").strip()[:1000]
+    if topic_text:
+        system_prompt += (
+            "\n\nRequested episode topic — write the episode about exactly this:\n"
+            f"{topic_text}"
         )
-    )
 
-    try:
-        draft = parse_episode_draft(response.text)
-    except ParseError as exc:
-        raise ParseError(f"{response.model} produced an unparseable episode: {exc}") from exc
+    provider: LLMProvider = get_provider(provider_name, model)
+    attempts_allowed = MAX_GENERATION_ATTEMPTS if provider.name != "stub" else 1
+    draft: EpisodeDraft | None = None
+    evaluation: Evaluation | None = None
+    response: GenerateResponse | None = None
+    attempts = 0
+    for attempt in range(attempts_allowed):
+        attempts = attempt + 1
+        response = provider.generate(
+            GenerateRequest(
+                system_prompt=system_prompt,
+                user_message="Write the next episode of this series now.",
+                persona=PersonaHint(
+                    name=creator.name,
+                    interests=creator.interests,
+                    humor_style=creator.humor_style,
+                    voice_style=creator.voice_style,
+                ),
+                memories=memories,
+                threads=open_threads,
+                universe_canon=universe_facts,
+                response_format="json",
+                variant=variant + attempt,
+                topic=topic_text,
+                max_tokens=2000,  # real models truncate mid-JSON at the 300 default
+            )
+        )
+        try:
+            draft = parse_episode_draft(response.text)
+        except ParseError as exc:
+            if attempt == attempts_allowed - 1:
+                raise ParseError(
+                    f"{response.model} produced an unparseable episode: {exc}"
+                ) from exc
+            continue
+        evaluation = evaluate_draft(
+            draft,
+            canon=canon + universe_facts,
+            previous_premises=[e.premise for e in history_rows],
+            open_threads=open_threads,
+        )
+        if evaluation.status == "BLOCK":
+            if attempt == attempts_allowed - 1:
+                raise EpisodeBlockedError(evaluation)
+            continue
+        if len(draft.script.split()) <= MAX_SCRIPT_WORDS:
+            break
 
-    evaluation = evaluate_draft(
-        draft,
-        canon=canon + universe_facts,
-        previous_premises=[e.premise for e in history_rows],
-        open_threads=open_threads,
-    )
-
-    if evaluation.status == "BLOCK":
-        raise EpisodeBlockedError(evaluation)
+    assert draft is not None and evaluation is not None and response is not None
+    word_count = len(draft.script.split())
 
     if draft_only:
         # A/B model comparisons: full generation + evaluation, nothing persisted
@@ -169,6 +202,8 @@ def generate_episode(
             canon_used=canon,
             memories_used=memories,
             resolved_threads=[],
+            attempts=attempts,
+            word_count=word_count,
         )
 
     episode = _persist(
@@ -186,6 +221,8 @@ def generate_episode(
         canon_used=canon,
         memories_used=memories,
         resolved_threads=resolved_threads,
+        attempts=attempts,
+        word_count=word_count,
     )
 
 

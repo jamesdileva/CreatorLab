@@ -17,6 +17,27 @@ from sqlalchemy.orm import Mapped, mapped_column
 from ..core.database import Base
 
 IDENTITY_VERSION = "identity-v1"
+CARD_RENDERER_VERSION = "identity-card-v3"  # faces + farmer/Alex art pass (Sprint 26.4)
+
+# Per-creator neural voice casting (Sprint 26.3). "piper:<name>" selects a
+# local Piper model under media/voices/piper/ (offline neural TTS). The
+# "edge:" prefix (edge-tts neural voices) is still supported by the
+# synthesizer dispatch, but Microsoft's speech endpoint 403s from this
+# network, so Piper is the working default. Alex.exe deliberately keeps
+# Alan's flat, measured delivery — monotone-adjacent suits the character,
+# but human instead of robotic.
+DEFAULT_VOICES: dict[str, str] = {
+    "hank": "piper:en_US-ryan-medium",
+    "alex-exe": "piper:en_GB-alan-medium",
+    "willow": "piper:en_US-amy-medium",
+    "crash": "piper:en_US-joe-medium",
+    "jessica": "piper:en_US-kristin-medium",
+}
+
+
+def voice_for_creator_slug(slug: str) -> str | None:
+    """Default render voice for a creator slug (None -> engine default)."""
+    return DEFAULT_VOICES.get(slug)
 
 WIDTH, HEIGHT = 1080, 1920
 FONT_PATH = r"C:\Windows\Fonts\arial.ttf"
@@ -318,6 +339,95 @@ def _draw_prop_hammer(draw, palette, x, y, scale):
     )
 
 
+def _draw_face(draw, palette, cx, cy, r):
+    """Simple human features (identity-card-v3): brows, eyes, nose, smile."""
+    dark = (38, 34, 30)
+    skin = _hex_rgb(palette["skin"])
+    shade = tuple(int(c * 0.82) for c in skin)
+    for dx in (-0.36, 0.36):
+        ex = cx + int(dx * r)
+        _rounded(
+            draw,
+            [ex - int(0.13 * r), cy - int(0.24 * r), ex + int(0.13 * r), cy - int(0.17 * r)],
+            8,
+            dark,
+        )
+        draw.ellipse(
+            [ex - int(0.085 * r), cy - int(0.12 * r), ex + int(0.085 * r), cy + int(0.08 * r)],
+            fill=dark,
+        )
+    draw.polygon(
+        [
+            (cx, cy + int(0.08 * r)),
+            (cx - int(0.07 * r), cy + int(0.27 * r)),
+            (cx + int(0.07 * r), cy + int(0.27 * r)),
+        ],
+        fill=shade,
+    )
+    draw.arc(
+        [cx - int(0.24 * r), cy + int(0.28 * r), cx + int(0.24 * r), cy + int(0.56 * r)],
+        start=20,
+        end=160,
+        fill=dark,
+        width=max(3, int(0.035 * r)),
+    )
+
+
+def _draw_hair(draw, palette, cx, cy, r, long: bool = False):
+    """Hair dome with a curved hairline; optional long side panels."""
+    hair = _hex_rgb(palette["hair"])
+    skin = _hex_rgb(palette["skin"])
+    draw.pieslice([cx - r, cy - r, cx + r, cy + r], start=180, end=360, fill=hair)
+    # forehead repaint gives the hairline its curve back
+    draw.ellipse(
+        [cx - int(0.80 * r), cy - int(0.30 * r), cx + int(0.80 * r), cy + int(0.28 * r)],
+        fill=skin,
+    )
+    if long:
+        for sgn in (-1, 1):
+            x0 = cx - r if sgn < 0 else cx + int(0.66 * r)
+            x1 = cx - int(0.66 * r) if sgn < 0 else cx + r
+            _rounded(draw, [x0, cy - int(0.15 * r), x1, cy + int(1.20 * r)], 40, hair)
+
+
+def _draw_straw_hat(draw, palette, cx, cy, r):
+    """Wide-brim farmer's straw hat (replaces the generic cap, identity-card-v3)."""
+    straw = (217, 180, 89)
+    band = (101, 74, 47)
+    draw.ellipse(
+        [cx - int(1.50 * r), cy - int(0.98 * r), cx + int(1.50 * r), cy - int(0.58 * r)],
+        fill=straw,
+    )
+    draw.pieslice(
+        [cx - int(0.68 * r), cy - int(1.38 * r), cx + int(0.68 * r), cy - int(0.38 * r)],
+        start=180,
+        end=360,
+        fill=straw,
+    )
+    draw.rectangle(
+        [cx - int(0.68 * r), cy - int(0.74 * r), cx + int(0.68 * r), cy - int(0.60 * r)],
+        fill=band,
+    )
+
+
+def _draw_glasses(draw, palette, cx, cy, r):
+    """Smart glasses over the eyes (humanizes Alex.exe vs the old visor bar)."""
+    accent = _hex_rgb(palette["accent"])
+    width = max(4, int(0.03 * r))
+    y0 = cy - int(0.22 * r)
+    y1 = y0 + int(0.32 * r)
+    for box in (
+        [cx - int(0.56 * r), y0, cx - int(0.10 * r), y1],
+        [cx + int(0.10 * r), y0, cx + int(0.56 * r), y1],
+    ):
+        draw.rounded_rectangle(box, radius=int(0.08 * r), outline=accent, width=width)
+    draw.line(
+        [cx - int(0.10 * r), y0 + int(0.09 * r), cx + int(0.10 * r), y0 + int(0.09 * r)],
+        fill=accent,
+        width=width,
+    )
+
+
 def render_portrait(identity: CharacterIdentity, path: Path) -> Path:
     """Deterministic portrait bust for this identity (no layout text)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -333,19 +443,37 @@ def render_portrait(identity: CharacterIdentity, path: Path) -> Path:
     cx = WIDTH // 2
     head_cy = 620
     r = 250
-    # torso / shoulders
+    accessories = set(identity.accessories or [])
+    # torso / shoulders (+ denim overalls bib/straps for the farmer look)
     _rounded(draw, [cx - 520, head_cy + 320, cx + 520, 1750], 220, shirt)
     draw.ellipse([cx - r - 40, head_cy + 260, cx + r + 40, head_cy + 420], fill=shirt)
-    # head
-    draw.ellipse([cx - r, head_cy - r, cx + r, head_cy + r], fill=skin)
-
-    accessories = set(identity.accessories or [])
     if "cap" in accessories:
-        _draw_accessory_cap(draw, palette, cx, head_cy - int(r * 0.75), 1.0)
+        denim = (64, 89, 125)
+        draw.rectangle(
+            [cx - int(0.34 * r), head_cy + int(1.45 * r), cx + int(0.34 * r), head_cy + int(2.60 * r)],
+            fill=denim,
+        )
+        for sgn in (-1, 1):
+            draw.rectangle(
+                [
+                    cx + sgn * int(0.28 * r) - int(0.09 * r),
+                    head_cy + int(1.28 * r),
+                    cx + sgn * int(0.28 * r) + int(0.09 * r),
+                    head_cy + int(1.45 * r),
+                ],
+                fill=denim,
+            )
+    # head, hair, beard, face
+    draw.ellipse([cx - r, head_cy - r, cx + r, head_cy + r], fill=skin)
+    _draw_hair(draw, palette, cx, head_cy, r, long="flower" in accessories)
     if "beard" in accessories:
         _draw_beard(draw, palette, cx, head_cy + int(r * 0.35), 1.0)
+    _draw_face(draw, palette, cx, head_cy, r)
+
+    if "cap" in accessories:
+        _draw_straw_hat(draw, palette, cx, head_cy, r)
     if "visor" in accessories:
-        _draw_visor(draw, palette, cx, head_cy - 20, 1.0)
+        _draw_glasses(draw, palette, cx, head_cy, r)
     if "headset" in accessories:
         _draw_headset(draw, palette, cx, head_cy - r, 1.0)
     if "flower" in accessories:
@@ -372,23 +500,52 @@ def render_portrait(identity: CharacterIdentity, path: Path) -> Path:
 
 
 def render_identity_card(
-    identity: CharacterIdentity, title: str, direction: str, path: Path
+    identity: CharacterIdentity,
+    title: str,
+    direction: str,
+    path: Path,
+    scene_index: int = 0,
+    scene_total: int = 1,
+    footer: str = "",
 ) -> Path:
-    """Scene card: portrait + title block (used by the Sprint 5.1 renderer)."""
+    """Chapter card (Sprint 26.3): portrait + scene title forward.
+
+    The scene title is the on-screen chapter heading ("Pet Overload" ->
+    "AI Solution" -> ...), so it renders large in the accent color over a
+    per-scene background tint; the narration teaser sits quietly beneath and
+    a scene counter anchors the footer. Deterministic for a given input.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     portrait_path = path.with_name(path.stem + "_portrait.png")
     render_portrait(identity, portrait_path)
     canvas = Image.open(portrait_path).convert("RGB")
+
+    accent = _hex_rgb(identity.palette["accent"])
+    # Per-scene tint: cycle a translucent accent wash so consecutive chapter
+    # cards read as distinct beats while staying on-brand.
+    tint_alpha = (14, 26, 38)[scene_index % 3]
+    overlay = Image.new("RGBA", canvas.size, (*accent, tint_alpha))
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), overlay).convert("RGB")
     draw = ImageDraw.Draw(canvas)
 
     text = _hex_rgb(identity.palette["text"])
-    accent = _hex_rgb(identity.palette["accent"])
 
+    # Header: creator name over an accent rule
     draw.rectangle([60, 90, WIDTH - 60, 100], fill=accent)
     _wrap_write(draw, (identity.display_name or title).upper(), 80, 130, _font(58), accent)
 
-    _wrap_write(draw, title, 90, 1120, _font(84), text)
-    _wrap_write(draw, direction, 90, 1400, _font(40), (200, 200, 200))
+    # Chapter title, large and forward; accent bar beneath the title block
+    title_font = _font(92)
+    _wrap_write(draw, title, 90, 1050, title_font, accent)
+    draw.rectangle([90, 1380, 510, 1394], fill=accent)
+
+    # Narration teaser (first words of this scene's narration, not direction)
+    _wrap_write(draw, direction, 90, 1440, _font(40), text)
+
+    # Footer: scene counter + optional series/episode label
+    counter = f"SCENE {scene_index + 1} / {scene_total}"
+    foot = f"{footer}  ·  {counter}" if footer else counter
+    draw.text((90, HEIGHT - 150), foot, font=_font(34), fill=(200, 200, 200))
 
     canvas.save(path)
     portrait_path.unlink(missing_ok=True)

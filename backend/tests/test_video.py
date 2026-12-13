@@ -123,11 +123,12 @@ def test_scene_clip_delays_audio(tmp_path, monkeypatch):
 
 
 def test_render_short_sentence_cues(tmp_path, monkeypatch):
-    """Captions are sentence-level cues inside each scene's real audio window."""
+    """Captions are exact per-sentence windows (Sprint 26.4: synthesized
+    sentence-by-sentence, so cue boundaries are measured, not estimated)."""
     monkeypatch.setattr(
         video_service,
         "synthesize_speech",
-        lambda text, wav_path, **kw: _sine_wav(wav_path, seconds=5.0),
+        lambda text, wav_path, **kw: _sine_wav(wav_path, seconds=2.0),
     )
     out = tmp_path / "short"
     script = (
@@ -145,8 +146,10 @@ def test_render_short_sentence_cues(tmp_path, monkeypatch):
     assert len(cues) == 4  # one cue per sentence, not one giant cue
     assert all(len(c[2]) < 100 for c in cues)
     assert "Hank finds Old Red dead at dawn." in cues[0][2]
-    # last cue ends within the audio window (lead + 5s audio), not padded tail
-    assert cues[-1][1] <= "00:00:05,500"
+    # exact windows: 4 sentences x 2s from the 0.4s lead, gapless
+    assert cues[0][0] == "00:00:00,400"
+    assert cues[-1][1] == "00:00:08,400"
+    assert all(cues[i][0] == cues[i - 1][1] for i in range(1, len(cues)))
     assert manifest["total_duration"] >= MIN_DURATION
 
 
@@ -240,3 +243,174 @@ def test_tts_smoke(tmp_path):
     except VideoError as exc:
         pytest.skip(f"no TTS engine in this environment: {exc}")
     assert probe_duration(wav) > 1.0
+
+
+# ---------- Sprint 26.3: narration slicing, neural voices, chapter cards ----------
+
+
+def test_episode_scenes_narrate_script_not_directions():
+    """Single-paragraph scripts slice across scenes; directions never spoken."""
+    from app.models.episode import Episode, EpisodeStatus
+    from app.models.scene import Scene
+
+    Base.metadata.create_all(bind=test_engine)
+    db = TestingSession()
+    try:
+        script = (
+            "First sentence lands here. Second sentence follows it. "
+            "Third one wraps the middle. Fourth and final sentence."
+        )
+        ep = Episode(
+            creator_id=1,
+            series_id=1,
+            episode_number=1,
+            title="T",
+            premise="Premise sentence here.",
+            script=script,
+            status=EpisodeStatus.IDEA,
+        )
+        db.add(ep)
+        db.flush()
+        for i, direction in enumerate(
+            ["Hank frustrated SECRET-DIRECTION", "wide shot SECRET", "closeup SECRET"],
+            start=1,
+        ):
+            db.add(
+                Scene(
+                    episode_id=ep.id,
+                    scene_number=i,
+                    title=f"S{i}",
+                    direction=direction,
+                )
+            )
+        db.commit()
+        scenes = video_service._episode_scenes(db, ep)
+        assert len(scenes) == 3
+        assert " ".join(s["text"] for s in scenes) == script
+        assert all("SECRET" not in s["text"] for s in scenes)
+        assert scenes[0]["direction"] == "Hank frustrated SECRET-DIRECTION"
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=test_engine)
+
+
+def test_synthesize_piper_dispatch(tmp_path, monkeypatch):
+    """piper: voice ids route to the Piper synthesizer with a length-scale map."""
+    calls: dict = {}
+
+    def fake_piper(text, wav_path, voice_name, rate=175):
+        calls.update(text=text, voice_name=voice_name, rate=rate)
+        wav_path.write_bytes(b"fake-wav")
+        return wav_path
+
+    monkeypatch.setattr(video_service, "_synthesize_piper", fake_piper)
+    wav = video_service.synthesize_speech(
+        "Hello there.",
+        tmp_path / "s.wav",
+        rate=210,
+        voice_id="piper:en_US-amy-medium",
+    )
+    assert wav.is_file()
+    assert calls == {
+        "text": "Hello there.",
+        "voice_name": "en_US-amy-medium",
+        "rate": 210,
+    }
+
+
+def test_synthesize_piper_missing_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(video_service, "PIPER_VOICE_DIR", tmp_path / "nope")
+    with pytest.raises(VideoError, match="piper voice model not found"):
+        video_service.synthesize_speech(
+            "Hi.", tmp_path / "s.wav", voice_id="piper:en_US-amy-medium"
+        )
+
+
+def test_distribute_sentences_reconstructs_input():
+    sentences = ["A" * 90 + ".", "B" * 10 + ".", "C" * 10 + "."]
+    groups = video_service._distribute_sentences(sentences, 3)
+    assert " ".join(g for g in groups if g) == " ".join(sentences)
+    assert len(groups) == 3
+
+
+def test_synthesize_edge_dispatch(tmp_path, monkeypatch):
+    import edge_tts
+
+    calls: dict = {}
+
+    class FakeCommunicate:
+        def __init__(self, text, voice, rate=None):
+            calls.update(text=text, voice=voice, rate=rate)
+
+        async def save(self, path):
+            from pathlib import Path as _P
+
+            _P(path).write_bytes(b"fake-mp3")
+
+    monkeypatch.setattr(edge_tts, "Communicate", FakeCommunicate)
+
+    def fake_ffmpeg(args, label):
+        from pathlib import Path as _P
+
+        _P(args[-1]).write_bytes(b"fake-wav")
+
+    monkeypatch.setattr(video_service, "_run_ffmpeg", fake_ffmpeg)
+    wav = video_service.synthesize_speech(
+        "Hello there.",
+        tmp_path / "s.wav",
+        rate=210,
+        voice_id="edge:en-US-AriaNeural",
+    )
+    assert wav.is_file() and wav.read_bytes() == b"fake-wav"
+    assert calls["voice"] == "en-US-AriaNeural"
+    assert calls["rate"] == "+20%"
+    assert calls["text"] == "Hello there."
+
+
+def test_voice_casting_defaults():
+    from app.services.character_service import voice_for_creator_slug
+    from app.services.video_service import _resolve_voice_id
+
+    assert voice_for_creator_slug("hank") == "piper:en_US-ryan-medium"
+    assert voice_for_creator_slug("alex-exe") == "piper:en_GB-alan-medium"
+    assert voice_for_creator_slug("willow") == "piper:en_US-amy-medium"
+    assert voice_for_creator_slug("nobody") is None
+
+    class _FakeCreator:
+        active = True
+        slug = "willow"
+
+    assert _resolve_voice_id(_FakeCreator(), None) == "piper:en_US-amy-medium"
+    assert _resolve_voice_id(_FakeCreator(), "edge:custom") == "edge:custom"
+    assert _resolve_voice_id(None, None) is None
+
+
+def test_identity_card_scene_tint_varies(tmp_path):
+    from PIL import Image
+
+    from app.services.character_service import (
+        DEFAULT_IDENTITIES,
+        CharacterIdentity,
+        render_identity_card,
+    )
+
+    ident = CharacterIdentity(
+        creator_id=1,
+        display_name="Hank",
+        palette_json=DEFAULT_IDENTITIES["hank"]["palette"],
+        accessories=[],
+        props=[],
+        style="x",
+    )
+    p0, p1 = tmp_path / "c0.png", tmp_path / "c1.png"
+    render_identity_card(
+        ident, "Chapter", "teaser text", p0, scene_index=0, scene_total=3,
+        footer="episode 4",
+    )
+    render_identity_card(
+        ident, "Chapter", "teaser text", p1, scene_index=1, scene_total=3,
+        footer="episode 4",
+    )
+    with Image.open(p0) as a, Image.open(p1) as b:
+        assert a.size == (1080, 1920)
+        assert a.convert("RGB").tobytes() != b.convert("RGB").tobytes()

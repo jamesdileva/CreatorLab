@@ -1240,6 +1240,7 @@ class GenerateEpisodeIn(BaseModel):
     provider: str | None = None
     model: str | None = None
     draft_only: bool = False
+    topic: str | None = None  # steer generation to a chosen concept (Sprint 26.2)
 
 
 class IssueRead(BaseModel):
@@ -1271,6 +1272,8 @@ class GenerateEpisodeOut(BaseModel):
     canon_used: list[str]
     memories_used: list[str]
     resolved_threads: list[str]
+    word_count: int = 0  # script words in the returned draft (render cap ~130)
+    attempts: int = 1  # generation tries used (real providers may retry)
 
 
 @router.post("/api/series/{series_id}/generate-episode", response_model=GenerateEpisodeOut)
@@ -1299,6 +1302,7 @@ def generate_episode_endpoint(
             variant=payload.variant,
             model=payload.model,
             draft_only=payload.draft_only,
+            topic=payload.topic,
         )
     except EpisodeBlockedError as exc:
         raise HTTPException(
@@ -1343,6 +1347,8 @@ def generate_episode_endpoint(
         canon_used=result.canon_used,
         memories_used=result.memories_used,
         resolved_threads=result.resolved_threads,
+        word_count=result.word_count,
+        attempts=result.attempts,
     )
 
 

@@ -71,16 +71,21 @@ class ParseError(ValueError):
 _FENCE = re.compile(r"```(?:json)?\s*(.+?)\s*```", re.DOTALL | re.IGNORECASE)
 
 
-def _first_json_object(text: str) -> str | None:
-    """First balanced {...} in the text, honoring strings/escapes.
+def _first_json_value(text: str) -> str | None:
+    """First complete JSON object OR array in the text, string-aware.
 
-    Real models append commentary or wrap JSON in prose; a greedy regex to
-    the last '}' breaks on that ("Extra data"), so scan properly instead.
+    Real models append commentary, wrap JSON in prose, or emit bare arrays
+    (concept sets); a greedy regex to the last '}' breaks on all of those,
+    so scan with a bracket stack instead.
     """
-    start = text.find("{")
+    start = -1
+    for i, ch in enumerate(text):
+        if ch in "{[":
+            start = i
+            break
     if start == -1:
         return None
-    depth = 0
+    stack: list[str] = []
     in_string = False
     escaped = False
     for i in range(start, len(text)):
@@ -95,11 +100,15 @@ def _first_json_object(text: str) -> str | None:
             continue
         if ch == '"':
             in_string = True
-        elif ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
+        elif ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack:
+                return None
+            opener = stack.pop()
+            if (ch == "}" and opener != "{") or (ch == "]" and opener != "["):
+                return None  # mismatched brackets; not a parseable candidate
+            if not stack:
                 return text[start : i + 1]
     return None
 
@@ -108,7 +117,7 @@ def _extract_json(text: str) -> Any:
     match = _FENCE.search(text)
     candidate = match.group(1) if match else None
     if candidate is None:
-        candidate = _first_json_object(text) or text
+        candidate = _first_json_value(text) or text
     return json.loads(candidate)
 
 

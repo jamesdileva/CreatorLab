@@ -1323,3 +1323,164 @@ in-character voice (71-114 words), granite3.3:2b fastest (7-11s) and closest
 to the word budget, phi4-mini serviceable, qwen2.5:7b-instruct ignores the
 budget (29-48 words). Winner pick pending user review of the drafts;
 OLLAMA_MODEL in .env set after the pick.
+
+## 2026-11-28 — Correction: first-run checkpoint verdict is void (empty reality)
+
+The 15m/45m analytics snapshots show **0 views on all 9 videos** — YouTube view
+processing lags for fresh unlisted videos and same-account views register late.
+The "mixed → selective" verdict (snapshot #1) was computed against all-zero
+views, so its real_order was id-tiebreak noise, not audience behavior. Its
+directional 0.556 measures agreement with id order, not simulator skill. Treat
+snapshot #1 as a plumbing record, NOT evidence. Honest Phase 25 answer at this
+moment: insufficient data. Re-run the checkpoint once non-zero views register
+(6h/24h ladder steps; sharing the unlisted links accelerates real signal).
+
+---
+
+## 2026-12-12 — Reality check + Sprint 26.2 concept picks
+
+**Plan:** recollect metrics on the 9 unlisted videos before starting 26.2.
+**Finding:** stored OAuth refresh token dead (400 `invalid_grant` — 7-day
+Testing-mode expiry); backend port 8000 also conflicted with the separate
+CommunityCompute coordinator app, so CreatorLab moved to **port 8001**
+(`YOUTUBE_REDIRECT_URI` in `.env` updated; matching redirect URI added in
+Google Cloud Console by the user; AGENTS.md port note now stale for this
+machine). Token refreshed successfully (file + account `last_sync` updated);
+collector took the 5th ladder snapshot for all 9 videos.
+**Result:** **0 views / 0 likes / 0 comments on all 9 videos** after ~14 days
+unlisted (never viewed or shared by the user — as expected). Checkpoint
+snapshot #1 remains void; Phase 25 answer stays **insufficient data**. To get
+evidence, a future slate must actually be watched (share links and/or flip to
+public in YouTube Studio — the manual-publishing MVP fallback).
+**User picks (from the 15 llama-generated concepts, sets created 2026-11-29):**
+Hank → **The Tractor Whisperer** (concept 1, set 1); Alex.exe → **The Virtual
+Vet** (concept 8, set 2); Willow → **Seedling Sanctuary** (concept 12, set 3).
+**Next (26.2):** generate llama3.1:8b scripts for the three picks with the
+>130-word regeneration guard, simulate on the stub, render, human approve,
+publish with a real-views plan.
+
+---
+
+## 2026-12-13 — Sprint 26.2 — Topic-steered generation + first llama slate
+
+**Plan:** generate the user's three picked concepts with the bake-off winner
+(llama3.1:8b) end-to-end: script → stub sim → approve → render. No publish.
+**Implement:** `topic` threading (`GenerateEpisodeIn.topic` → service →
+system-prompt block + `GenerateRequest.topic`; templates untouched) and a
+word-count guard in `episode_service` (`MAX_SCRIPT_WORDS=130`,
+`MAX_GENERATION_ATTEMPTS=3`, real providers only — stub stays single-attempt
+bit-identical); `word_count`/`attempts` surfaced in `GenerateEpisodeOut`.
+Also carries the earlier uncommitted 26.2 scaffolding: bare-array JSON parsing
+(`structured_output._first_json_value`) + concept `max_tokens=2000`.
+**Verify:** `pytest` → **427 passed** (4 new: topic reaches prompt+request,
+overlong regenerated, exhaustion persists final attempt, stub single-attempt).
+**Run (concepts 1/8/12, series 1/2/3, ollama/llama3.1:8b, episode_prompt_v3):**
+Ep10 Hank "The Tractor Whisperer" 94w PASS; Ep11 Alex.exe "The Virtual Vet"
+93w PASS; Ep12 Willow "Seedling Sanctuary" 116w PASS — all first-attempt,
+topic-steered (Hank draft even pulled the "never buy an AI tractor" memory).
+Sims (stub reaction-v3, audience-v1, seed 0, runs 25/26/27): watch means
+Hank 0.435 / Alex 0.501 / Willow 0.408 (Alex+Willow already trip
+repetition-fatigue codes from series vocabulary — viewer memory working).
+**Render lesson:** the 130-word guard is NOT render-safe: planned duration is
+measured TTS audio + per-scene overhead, so Ep11 (93w → 51.3s) and Ep12
+(116w → 49.8s) were rejected by the 45s gate; faster TTS rate scaled
+sublinearly (210 → 46.3s). Scripts trimmed mid-section only (Ep11 → 66w,
+Ep12 → 89w; hooks/payoffs unchanged, sims predate trims) and re-rendered at
+the standard rate: Ep10 38.2s, Ep11 41.6s, Ep12 40.5s — all READY, 3 scenes,
+sentence captions verified. Failed attempts recorded as renders 23-26.
+Follow-up candidate: lower the guard to ~100 words or estimate from
+characters so generated drafts usually render first-try.
+**Next:** user reviews the three renders; publish only with a real-views plan
+(share links / Studio public flip) so the new slate produces evidence.
+
+---
+
+## 2026-12-13 — Sprint 26.3 — Narration coherence + neural voices + chapter cards
+
+**Plan:** user watched the 26.2 renders: art/script/voice all need a pass.
+Diagnosis: narration was incoherent by construction — `_episode_scenes`
+split the script on newlines, so single-paragraph scripts narrated the whole
+script in Scene 1 and the *stage directions* in Scenes 2-3 ("Hank frustrated,
+on-screen text highlighting…"). That also inflated durations (the real
+reason Ep11/Ep12 "needed" trims in 26.2).
+**Implement:** `_split_sentences` extracted (shared with captions);
+`_distribute_sentences` slices script sentences across scenes balanced by
+chars; `direction` is now manifest metadata only, never spoken; legacy
+`render_episode_video` deduped onto `_episode_scenes`. Chapter-card pass
+(`identity-card-v2`): scene-title-forward accent titles, per-scene tint
+cycle, scene-counter footer; manifest records `direction` per scene.
+**Voices:** user picked edge-tts neural, but Microsoft's speech endpoint
+hard-403s from this network (verified post-upgrade, both Pythons; voice
+listing works, synthesis does not) — pivoted to **Piper** (offline neural;
+edge-tts dispatch retained). Casting: Hank `en_US-lessac-medium`, Alex.exe
+`en_GB-alan-medium` (flat/measured by design), Willow `en_US-amy-medium`,
+Crash `en_US-joe-medium`, Jessica `en_US-kristin-medium` (models in
+gitignored `media/voices/piper/`, ~63MB each). SAPI-style rate maps to Piper
+length_scale.
+**Verify:** `pytest` → **434 passed** (narration-slicing, edge+piper dispatch,
+casting, card-tint tests; pipeline card_version assertion extended).
+**Re-renders (all READY, `identity-card-v2`):** Ep10 render_30 25.2s
+(lessac), Ep11 render_31 29.6s (alan), Ep12 render_32 37.7s (amy) — manifests
+confirm narration == script slices, directions metadata-only. Old renders
+kept as provenance. No publishes; awaiting user review of v2 + publish plan.
+Known follow-up: with narration fixed, the 26.2 script trims were stricter
+than needed (originals likely fit); the ~100-word guard suggestion stands.
+
+---
+
+## 2026-12-13 — Sprint 26.4 — Subtitle sync, faces/farmer art, Willow opener, Hank voice A/B
+
+**Plan:** user round-3 notes: Hank voice more southern/manly; Willow opener
+incoherent ("we gotta sell"); Hank art not farmerly; Alex still robotic;
+Willow flower-hat weak; subtitles perceived cut off mid-scene.
+**Subtitles:** frame-sampled v1+v2 renders — burned captions were complete;
+the per-scene "cut off" pattern matches the 60-char card teaser truncation,
+and char-weighted cue timing drifted vs real TTS pacing. Fix: synthesize
+narration sentence-by-sentence (`_synthesize_scene_narration`, part wavs kept
+as provenance) so cue windows are measured-exact; teaser = complete first
+sentence (no ellipsis cut); burn style FontSize 14->11, MarginV 12->26.
+**Art (`identity-card-v3`):** deterministic faces for all portraits (brows,
+eyes, nose, smile); hair dome + curved hairline (long side panels with the
+flower crown); Hank: straw hat replaces cap + denim overalls bib/straps;
+Alex: smart glasses replace the visor bar (eyes visible). Verified by frame
+extraction on all three new renders.
+**Willow script:** opener rewritten first-person coherent ("They offered to
+buy the land under the bus. The developer wants the lot, and plenty of folks
+are saying we should sell. A seed library in the way of progress, they say.
+It's just a bus, they tell me. But it's not just a bus. …") via PATCH.
+**Hank voice A/B:** edge-tts remains network-blocked; downloaded Piper
+`en_US-bryce-medium` + `en_US-ryan-medium` (southern/manly candidates) and
+rendered samples (`media/samples/hank_{lessac,bryce,ryan}.wav`, gitignored).
+Default stayed lessac pending the user's pick; user picked **ryan**
+(southern/manly) — casting updated in 26.5 follow-up below.
+**Verify:** `pytest` → **434 passed** (cue test rewritten for exact windows).
+**Re-renders (READY, `identity-card-v3`):** Ep10 render_33 25.9s, Ep11
+render_34 29.4s, Ep12 render_35 40.0s. No publishes; awaiting Hank voice pick
++ review + publish plan.
+
+---
+
+## 2026-12-13 — Sprint 26.5 — Hank=ryan + publish the llama slate
+
+**Plan:** user picked ryan for Hank; approve publish (unlisted via official
+API) + commit the 26.2-26.4 stack.
+**Implement:** Hank casting `en_US-lessac-medium` -> `en_US-ryan-medium`
+(test updated); Ep10 re-rendered (render_36, 22.7s, voice recorded on the
+Render row).
+**Publish (unlisted, manual/fallback privacy per Sprint 7.4):**
+Ep10 Hank -> `xl4Axm2sAKQ`; Ep11 Alex.exe -> `_nyN4ESU8uk`; Ep12 Willow ->
+`54iYcRLamH0`. Experiments 10/11/12 bound to sim runs 25/26/27
+(scores 0.435/0.501/0.408) and refreshed onto the published videos; baseline
+snapshots taken (0 views at t+0, expected). The 15m/1h/6h/24h/48h/7d ladder
+now runs on the new slate via the collector/scheduler.
+**Record collision caught pre-commit:** creating DB experiments 10-12 made
+the notebook writer overwrite the committed model A/B records
+`EXPERIMENT-0010/0011/0012.md` (both writers share the `EXPERIMENT-XXXX`
+namespace). Committed records restored via checkout; DB notebooks for
+experiments 10-12 will re-clobber on refresh — follow-up: give one writer a
+distinct filename scheme (e.g. model comparisons prefixed `MODEL-`).
+**Next:** user shares the unlisted links so real humans watch (no artificial
+engagement, per hard boundaries); once views register, compute per-experiment
+reality-gaps and re-run the major checkpoint for the first VALID Phase 25
+verdict (snapshot #1 remains void). Polish/QA pass deferred to the end per
+user direction; TikTok 18.2 / Reddit 19.2 / YouTube public audit stay gated.

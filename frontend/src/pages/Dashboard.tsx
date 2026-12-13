@@ -5,7 +5,9 @@ export default function Dashboard() {
   const [health, setHealth] = useState<string>("checking…");
 
   useEffect(() => {
-    fetch("http://localhost:8000/health")
+    const env = import.meta.env as Record<string, string | undefined>;
+    const base = env.VITE_API_URL ?? "http://localhost:8000";
+    fetch(`${base}/health`)
       .then((r) => r.json())
       .then((j) => setHealth(j.status ?? "unknown"))
       .catch(() => setHealth("backend offline (expected until backend runs)"));

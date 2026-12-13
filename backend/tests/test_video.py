@@ -374,6 +374,37 @@ def test_entry_port_free():
     assert entry._port_free("127.0.0.1", port) is True
 
 
+def test_entry_prepare_first_run_copies_once(tmp_path):
+    """Entry seed copy (26.8.2): DB + finals copied once, never overwritten."""
+    import importlib.util
+    from pathlib import Path
+
+    entry_path = Path(__file__).resolve().parents[2] / "packaging" / "entry.py"
+    spec = importlib.util.spec_from_file_location("creatorlab_entry_seed", entry_path)
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+
+    seed = tmp_path / "seed"
+    data = tmp_path / "data"
+    seed.mkdir(parents=True)
+    (seed / "creatorlab.db").write_bytes(b"DB")
+    media = seed / "media" / "generated" / "episode_1" / "render_1"
+    media.mkdir(parents=True)
+    (media / "final.mp4").write_bytes(b"MP4")
+    (media / "scene_01.wav").write_bytes(b"skipme")
+
+    stats = entry._prepare_first_run(data, seed)
+    assert stats == {"db": True, "media": 1}
+    assert (data / "creatorlab.db").read_bytes() == b"DB"
+    assert (data / "media" / "generated" / "episode_1" / "render_1" / "final.mp4").is_file()
+    assert not (data / "media" / "generated" / "episode_1" / "render_1" / "scene_01.wav").exists()
+
+    (data / "creatorlab.db").write_bytes(b"USERDATA")
+    assert entry._prepare_first_run(data, seed) == {"db": False, "media": 0}
+    assert (data / "creatorlab.db").read_bytes() == b"USERDATA"
+    assert entry._prepare_first_run(data, None) == {"db": False, "media": 0}
+
+
 def test_resolve_frontend_dist_env(tmp_path, monkeypatch):
     from app import main as main_module
 

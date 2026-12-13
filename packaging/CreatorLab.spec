@@ -29,6 +29,13 @@ datas = [
     (_p("media", "voices", "piper", "en_US-amy-medium.onnx.json"), "media/voices/piper"),
 ]
 
+# First-run seed (stage/seed/: db copy + render finals), staged by build_exe.ps1
+_stage_seed = _p("packaging", "stage", "seed")
+if os.path.isdir(_stage_seed):
+    datas.append((_stage_seed, "seed"))
+# bundled for the entrypoint's seed-if-empty fallback
+datas.append((_p("scripts", "seed_creators.py"), "scripts"))
+
 binaries = []
 _stage_ffmpeg = _p("packaging", "stage", "ffmpeg", "bin")
 if os.path.isdir(_stage_ffmpeg):

@@ -1596,5 +1596,32 @@ CSS asset 200 `text/css` with dark rules, OPTIONS preflight 200 + ACAO echo,
 cross-origin GET 200 + ACAO. Exe rebuilt (815MB), test data cleaned.
 **Next:** user retests the exe; share-links -> checkpoint #2 when ready;
 polish pass at the end (now with a dark base to polish).
+
+---
+
+## 2026-12-13 — Sprint 26.8.2 — Exe first-run seed data + dashboard health base
+
+**Plan:** user relaunched the exe: dashboard ok but health read
+"backend offline" and Creators was empty — data wasn't packaged.
+**Diagnosis:** (1) Dashboard hardcoded `fetch("http://localhost:8000/health")`,
+ignoring VITE_API_URL — packaged (relative base) and 8001-dev both broke;
+(2) the exe intentionally started with a fresh empty data dir — no seed DB
+or media was bundled (packaging omission, not a bug in seeding logic).
+**Implement:** dashboard health uses the shared API base
+(`VITE_API_URL ?? localhost:8000`; packaged build = relative). Entrypoint
+first-run preparation: copy bundled seed DB (`stage/seed/creatorlab.db`,
+built from the live repo DB) + render finals (final.mp4/captions.srt/
+manifest.json, 111 files) into the data dir when missing — never overwriting
+user data; seed-if-empty fallback runs the bundled `scripts/seed_creators.py`
+when no creators exist. Build script stages seed data (`-SkipSeed` for fresh
+builds); spec datas updated. Port-conflict check moved before data-dir
+creation (a conflict run previously created/locked CreatorLabData, which
+then blocked the next PyInstaller build).
+**Verify:** entry unit tests (port probe, copy-once semantics); rebuilt exe
+(854MB) smoke: first-run log `db=True media_files=111`, `/api/creators`
+lists hank/alex-exe/willow/crash/jessica, bundled `final.mp4` serves 200,
+`/dashboard` 200; test data dir cleaned from the bundle afterwards.
+**Next:** user retest; view-count evidence loop unchanged (share links);
+EXPERIMENT namespace rename still queued; polish pass at the end.
 **Next:** user shares slate links -> metrics -> checkpoint #2; polish pass
 at the end; EXPERIMENT namespace rename still queued.

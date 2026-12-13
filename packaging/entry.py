@@ -7,6 +7,7 @@ thread, waits for /health, then opens the browser. Also runnable unpackaged:
 """
 import argparse
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -23,6 +24,66 @@ def _port_free(host: str, port: int) -> bool:
             return True
         except OSError:
             return False
+
+
+_SEED_MEDIA_FILES = ("final.mp4", "captions.srt", "manifest.json")
+
+
+def _copy_missing(src: Path, dst: Path) -> bool:
+    if src.is_file() and not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        return True
+    return False
+
+
+def _prepare_first_run(data_dir: Path, seed_dir: Path | None) -> dict:
+    """Copy bundled seed DB + render finals into a fresh data dir (once).
+
+    Existing user files are never overwritten. Seed dir layout matches the
+    repo/frozen bundle: <seed>/creatorlab.db + <seed>/media/generated/**.
+    """
+    copied = {"db": False, "media": 0}
+    if seed_dir is None:
+        return copied
+    copied["db"] = _copy_missing(
+        seed_dir / "creatorlab.db", data_dir / "creatorlab.db"
+    )
+    src_media = seed_dir / "media" / "generated"
+    if src_media.is_dir():
+        for src in src_media.rglob("*"):
+            if src.is_file() and src.name in _SEED_MEDIA_FILES:
+                rel = src.relative_to(src_media)
+                if _copy_missing(src, data_dir / "media" / "generated" / rel):
+                    copied["media"] += 1
+    return copied
+
+
+def _seed_if_empty(seed_script: Path | None) -> bool:
+    """Run the bundled seed script when the DB has no creators yet."""
+    if seed_script is None or not seed_script.is_file():
+        return False
+    try:
+        from app.core.database import SessionLocal
+        from app.models.creator import Creator
+
+        db = SessionLocal()
+        try:
+            count = db.query(Creator).count()
+        finally:
+            db.close()
+        if count > 0:
+            return False
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("creatorlab_seed", seed_script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.main()
+        return True
+    except Exception as exc:  # noqa: BLE001 - seeding is best-effort
+        print(f"WARNING: first-run seeding failed ({exc}); starting empty", file=sys.stderr)
+        return False
 
 
 def _writable_data_dir(preferred: Path) -> Path:
@@ -54,13 +115,25 @@ def main(argv=None) -> int:
         voice_dir = bundle_root / "media" / "voices" / "piper"
         ffmpeg_bin = bundle_root / "ffmpeg" / "bin"
         preferred_data = exe_dir / "CreatorLabData"
+        seed_dir = bundle_root / "seed"
+        seed_script = bundle_root / "scripts" / "seed_creators.py"
     else:
         repo_root = Path(__file__).resolve().parent.parent
         frontend_dist = repo_root / "frontend" / "dist"
         voice_dir = repo_root / "media" / "voices" / "piper"
         ffmpeg_bin = None
         preferred_data = repo_root / "CreatorLabData"
+        seed_dir = repo_root
+        seed_script = repo_root / "scripts" / "seed_creators.py"
         sys.path.insert(0, str(repo_root / "backend"))
+
+    # Port conflict must be reported before touching the data dir at all.
+    if not _port_free(args.host, args.port):
+        print(f"ERROR: {args.host}:{args.port} is already in use.", file=sys.stderr)
+        print("Another CreatorLab (likely the dev server) is probably running there.")
+        print("Stop it with: powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Stop")
+        print(f"Or run this exe on another port: CreatorLab.exe --port {args.port + 1} --no-browser")
+        return 2
 
     data_dir = _writable_data_dir(preferred_data)
     os.chdir(data_dir)
@@ -80,12 +153,11 @@ def main(argv=None) -> int:
     if ffmpeg_bin is not None and ffmpeg_bin.is_dir():
         os.environ["PATH"] = f"{ffmpeg_bin};{os.environ.get('PATH', '')}"
 
-    if not _port_free(args.host, args.port):
-        print(f"ERROR: {args.host}:{args.port} is already in use.", file=sys.stderr)
-        print("Another CreatorLab (likely the dev server) is probably running there.")
-        print("Stop it with: powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Stop")
-        print(f"Or run this exe on another port: CreatorLab.exe --port {args.port + 1} --no-browser")
-        return 2
+    stats = _prepare_first_run(data_dir, seed_dir if seed_dir.is_dir() else None)
+    if stats["db"] or stats["media"]:
+        print(f"first-run seed copy: db={stats['db']} media_files={stats['media']}")
+    if _seed_if_empty(seed_script):
+        print("seeded initial creators/universe into empty database")
 
     import uvicorn
 

@@ -15,7 +15,8 @@
 #>
 param(
     [switch]$SkipNpm,
-    [switch]$SkipFfmpeg
+    [switch]$SkipFfmpeg,
+    [switch]$SkipSeed
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,6 +59,37 @@ if ($SkipFfmpeg) {
         Copy-Item $_.FullName (Join-Path $stageBin $_.Name) -Force
     }
     Write-Host "staged ffmpeg from $srcBin"
+}
+
+# Stage first-run seed data (Sprint 26.8.2): current DB copy + render finals
+# (final.mp4/captions.srt/manifest.json per render; scene intermediates skipped).
+$seedDir = Join-Path $Root "packaging\stage\seed"
+if ($SkipSeed) {
+    if (Test-Path $seedDir) { Remove-Item $seedDir -Recurse -Force }
+    Write-Host "skipping seed staging (exe starts with an empty data dir)"
+} else {
+    New-Item -ItemType Directory -Force -Path (Join-Path $seedDir "media\generated") | Out-Null
+    $dbPath = Join-Path $Root "creatorlab.db"
+    if (Test-Path $dbPath) {
+        Copy-Item $dbPath (Join-Path $seedDir "creatorlab.db") -Force
+        Write-Host "staged seed database ($dbPath)"
+    } else {
+        Write-Host "no creatorlab.db to stage (exe seeds creators on first run)" -ForegroundColor Yellow
+    }
+    $mediaSrc = Join-Path $Root "media\generated"
+    $copied = 0
+    if (Test-Path $mediaSrc) {
+        Get-ChildItem $mediaSrc -Recurse -File |
+            Where-Object { $_.Name -in @("final.mp4", "captions.srt", "manifest.json") } |
+            ForEach-Object {
+                $rel = $_.FullName.Substring($mediaSrc.Length).TrimStart('\')
+                $dst = Join-Path $seedDir ("media\generated\" + $rel)
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+                Copy-Item $_.FullName $dst -Force
+                $copied++
+            }
+    }
+    Write-Host "staged $copied seed media file(s)"
 }
 
 # Build in a clean venv: the global environment may contain unrelated heavy

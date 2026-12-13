@@ -17,6 +17,7 @@ import Emulator from "./pages/Emulator";
 import Competition from "./pages/Competition";
 import Checkpoint from "./pages/Checkpoint";
 import SimulationScale from "./pages/SimulationScale";
+import QaNotes from "./pages/QaNotes";
 
 export default function App() {
   return (
@@ -40,6 +41,7 @@ export default function App() {
       <Route path="/checkpoint" element={<Checkpoint />} />
       <Route path="/competition" element={<Competition />} />
       <Route path="/emulator" element={<Emulator />} />
+      <Route path="/qa" element={<QaNotes />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>
   );

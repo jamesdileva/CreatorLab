@@ -29,7 +29,8 @@ export default function Dashboard() {
         <Link to="/universe">Universe</Link>{" · "}
         <Link to="/lore">Audience lore</Link>{" · "}
         <Link to="/competition">Competition</Link>{" · "}
-        <Link to="/emulator">Emulator</Link>
+        <Link to="/emulator">Emulator</Link>{" · "}
+<Link to="/qa">QA notes</Link>
       </nav>
       <p>Episodes, simulation, and reality-gap land in later sprints.</p>
     </main>

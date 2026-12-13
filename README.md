@@ -34,6 +34,27 @@ python -m pytest backend/tests -v
 
 Copy `.env.example` to `.env` and fill in values. Never commit `.env`.
 
+## Run it (one command, Sprint 26.6 packaging)
+
+```powershell
+# from the repo root — backend (:8001) + frontend (:5173) against creatorlab.db
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Stop   # tear down
+
+python scripts/doctor.py   # what's broken/missing? (deps, ffmpeg, voices, Ollama, DB, YouTube token, ports)
+```
+
+Notes:
+- Backend defaults to **8001** in the launcher (8000 is often taken by other local
+  dev servers); pass `-BackendPort 8000` to override. The launcher sets
+  `DATABASE_URL` (SQLite), `YOUTUBE_REDIRECT_URI`, and `frontend/.env.local`
+  (`VITE_API_URL`) consistently — manual runs must match all three.
+- While testing, jot issues on the **`/qa` page** (tagged to an episode/creator,
+  exportable as markdown) instead of keeping them in chat.
+- Metrics ladder: `python scripts/collect_metrics.py` snapshots due YouTube
+  videos on demand (the backend scheduler also sweeps every 15 min when
+  `ENABLE_SCHEDULER` is set).
+
 ## MVP scope
 
 - 2 fictional creators: Hank, Alex.exe (see `docs/creator-specs/`)

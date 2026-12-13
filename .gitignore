@@ -7,6 +7,7 @@ venv/
 .pytest_cache/
 # Env
 .env
+.env.local
 # Secrets (OAuth tokens — never commit, guide §12)
 secrets/
 # Local dev databases (SQLite proto + test artifacts)

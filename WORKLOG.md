@@ -1484,3 +1484,23 @@ engagement, per hard boundaries); once views register, compute per-experiment
 reality-gaps and re-run the major checkpoint for the first VALID Phase 25
 verdict (snapshot #1 remains void). Polish/QA pass deferred to the end per
 user direction; TikTok 18.2 / Reddit 19.2 / YouTube public audit stay gated.
+
+---
+
+## 2026-12-13 — Sprint 26.6 — Packaging: one-command dev + doctor + QA notes
+
+**Plan:** make CreatorLab easy to boot/test/extend (user testing ergonomics);
+defer polish/QA-refinement pass to the end per user direction.
+**Implement:** `scripts/dev.ps1` (start/stop backend :8001 + frontend :5173,
+sets DATABASE_URL/YOUTUBE_REDIRECT_URI/VITE_API_URL consistently, writes
+gitignored `frontend/.env.local`, health-waits); `scripts/doctor.py`
+(stdlib-only checks: python, deps, ffmpeg, Piper voices, Ollama+llama3.1:8b,
+DB schema/counts, YouTube token age heuristic, ports; `--json`, exit codes);
+QA notes — `QaNote` model + service + `/api/qa` CRUD (target tagging rules:
+general/episode/creator, open/done) + `/qa` frontend page (create/filter/
+toggle/delete/markdown export) + dashboard nav; README runbook; `.env.local`
+gitignored.
+**Verify:** `pytest` → **443 passed** (5 QA + 4 doctor new); `npm run build`
+OK (61 modules); live: `dev.ps1 -Stop`/start cycle, `/health`, frontend 200,
+`/api/qa` → `[]`, doctor 8/8 PASS (qa_notes table auto-created on boot).
+**Next:** Sprint 26.7 series-development batch (Ep5/6 x Hank/Alex/Willow).
